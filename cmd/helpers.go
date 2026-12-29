@@ -468,7 +468,7 @@ func geoTarget(country string) *client.GeoTarget {
 	if strings.TrimSpace(country) == "" {
 		return nil
 	}
-	return &client.GeoTarget{Country: strings.ToUpper(country)}
+	return &client.GeoTarget{Country: strings.ToUpper(strings.TrimSpace(country))}
 }
 
 // addNoCacheFlag registers the cache-bypass flag shared by the fetch-based
@@ -608,7 +608,7 @@ func warnUnlikelySchema(w io.Writer, raw json.RawMessage) {
 			return
 		}
 	}
-	fmt.Fprintln(w, `hint: this schema has no "type" or "properties" key, so it may describe example`)
+	fmt.Fprintln(w, `hint: this schema has no JSON Schema keyword ("type", "properties", "$ref", ...), so it may describe example`)
 	fmt.Fprintln(w, `      values rather than a shape. A JSON Schema looks like`)
 	fmt.Fprintln(w, `      {"type":"object","properties":{"title":{"type":"string"}}}, not {"title":"string"}.`)
 	fmt.Fprintln(w, "      Ready-made schemas: `tabstack schema list`. Design guide:")

@@ -235,7 +235,7 @@ A repository can pin the settings everyone working in it should share, in a
 
 ```toml
 # .tabstack.toml
-active_org  = "acme"       # which of *your* organisations this repo works against
+active_org  = "acme"       # which of *your* organisations extract, generate, and agent use here
 storage     = "./schemas"  # relative to this file, not your shell
 concurrency = 8
 max_retries = 5
@@ -343,7 +343,8 @@ first mistake:
 {"type":"object","properties":{"title":{"type":"string"}}} // right: a shape
 ```
 
-If a schema has no `type` or `properties` key the CLI prints a hint to stderr
+If a schema has no JSON Schema keyword (`type`, `properties`, `$ref`, and the
+like) the CLI prints a hint to stderr
 and **sends the request anyway**, since schemas are validated server-side and a
 local guess should never block a call that would have worked. Browse ready-made
 schemas with `tabstack schema list`.
@@ -566,7 +567,7 @@ fi
 
 Ctrl-C (or `SIGTERM`) cancels the request in flight rather than killing the
 process mid-call, so the server is told to stop. The CLI prints `cancelled` to
-stderr and exits `1`.
+stderr (`{"error":"cancelled"}` under `--output json`) and exits `1`.
 
 Streaming commands can also be bounded up front:
 
