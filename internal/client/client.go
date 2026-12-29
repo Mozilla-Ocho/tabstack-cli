@@ -106,8 +106,10 @@ func (c *Client) newRequest(ctx context.Context, path string, body any) (*http.R
 }
 
 // doJSON sends a request expecting a single JSON response, decoding it into out.
-// It is used by the non-streaming endpoints (extract, generate, input).
-func (c *Client) doJSON(ctx context.Context, path string, body, out any) error {
+// It is used by the non-streaming endpoints (extract, generate, input). It
+// returns the response headers on success so callers can read metadata the API
+// sends outside the body, such as provenance (see Source).
+func (c *Client) doJSON(ctx context.Context, path string, body, out any) (http.Header, error) {
 	resp, err := c.send(ctx, func() (*http.Request, error) {
 		req, err := c.newRequest(ctx, path, body)
 		if err != nil {
@@ -117,18 +119,18 @@ func (c *Client) doJSON(ctx context.Context, path string, body, out any) error {
 		return req, nil
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 
 	if out == nil {
 		_, _ = io.Copy(io.Discard, resp.Body)
-		return nil
+		return resp.Header, nil
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-		return fmt.Errorf("decode response: %w", err)
+		return nil, fmt.Errorf("decode response: %w", err)
 	}
-	return nil
+	return resp.Header, nil
 }
 
 // doStream sends a request expecting an SSE stream, invoking fn for each event.

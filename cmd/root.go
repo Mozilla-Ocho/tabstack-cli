@@ -65,8 +65,9 @@ func NewRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "tabstack",
 		Short: "Command-line client for the Tabstack AI API",
-		Long: "tabstack is a CLI for the Tabstack AI API: browser automation, web " +
-			"research, and structured extraction and generation from any URL.\n\n" +
+		Long: "tabstack is a CLI for the Tabstack AI API: web research with cited " +
+			"sources, structured extraction and generation from any URL, and " +
+			"browser automation.\n\n" +
 			"AI agents: run `tabstack agent-guide` for when to use each command, " +
 			"output shapes, and exit codes.",
 		SilenceUsage:  true,
@@ -107,7 +108,6 @@ func NewRootCmd() *cobra.Command {
 		newAuthCmd(),
 		newKeysCmd(),
 		newConfigCmd(),
-		newMCPCmd(),
 		newAgentGuideCmd(),
 	)
 
@@ -215,7 +215,7 @@ func printActingOrg(r ui.Renderer, id, name string) {
 }
 
 // productClientOpts turns the persistent flags into product client options. It
-// is shared by every command that builds a product client, including `mcp`, so
+// is shared by every command that builds a product client, so
 // timeout, retry, deprecation warnings, and debug behave the same everywhere.
 func productClientOpts(r ui.Renderer) []client.Option {
 	opts := []client.Option{

@@ -54,13 +54,6 @@ Do **not** use it for:
   sessions, extensions, local files); `automate` drives a remote browser, not
   theirs.
 
-**CLI or MCP?** If your host speaks the Model Context Protocol (Claude Desktop,
-an IDE, an agent framework), `tabstack mcp` exposes the same capabilities as
-tools (`extract_markdown`, `extract_json`, `generate_json`, `automate`,
-`research`, `schema_list`, `schema_resolve`) with streamed progress, and is
-usually simpler than shelling out. Use the CLI when you only have a shell, or
-need to pipe results through other commands.
-
 ## Setup
 
 ```bash

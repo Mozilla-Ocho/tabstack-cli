@@ -49,7 +49,7 @@ func TestRetryHonoursRetryAfter(t *testing.T) {
 	var calls atomic.Int32
 	c, slept, notified := retryTestClient(t, failThen(1, 429, map[string]string{"Retry-After": "3"}, &calls))
 
-	res, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"})
+	res, _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"})
 	if err != nil {
 		t.Fatalf("ExtractMarkdown: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestRetryHonoursRetryAfter(t *testing.T) {
 func TestRetryFallsBackToRateLimitReset(t *testing.T) {
 	var calls atomic.Int32
 	c, slept, _ := retryTestClient(t, failThen(1, 429, map[string]string{"RateLimit": `"default";r=0;t=5`}, &calls))
-	if _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"}); err != nil {
+	if _, _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(*slept) != 1 || (*slept)[0] != 5*time.Second {
@@ -78,7 +78,7 @@ func TestRetryFallsBackToRateLimitReset(t *testing.T) {
 func TestRetryBackoffWithoutServerHint(t *testing.T) {
 	var calls atomic.Int32
 	c, slept, _ := retryTestClient(t, failThen(2, 429, nil, &calls))
-	if _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"}); err != nil {
+	if _, _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(*slept) != 2 || (*slept)[0] != time.Second || (*slept)[1] != 2*time.Second {
@@ -89,7 +89,7 @@ func TestRetryBackoffWithoutServerHint(t *testing.T) {
 func TestRetryExhaustedReturnsRetryAfter(t *testing.T) {
 	var calls atomic.Int32
 	c, slept, _ := retryTestClient(t, failThen(99, 429, map[string]string{"Retry-After": "2"}, &calls))
-	_, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"})
+	_, _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"})
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) {
 		t.Fatalf("err = %v, want *APIError", err)
@@ -108,7 +108,7 @@ func TestRetryExhaustedReturnsRetryAfter(t *testing.T) {
 func TestRetrySkipsWaitOverCap(t *testing.T) {
 	var calls atomic.Int32
 	c, slept, _ := retryTestClient(t, failThen(1, 429, map[string]string{"Retry-After": "120"}, &calls))
-	_, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"})
+	_, _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"})
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr.RetryAfter != 120*time.Second {
 		t.Fatalf("err = %v, want 429 with RetryAfter 2m", err)
@@ -121,7 +121,7 @@ func TestRetrySkipsWaitOverCap(t *testing.T) {
 func TestRetryBackoffErrorHasNoInventedWait(t *testing.T) {
 	var calls atomic.Int32
 	c, _, _ := retryTestClient(t, failThen(99, 429, nil, &calls))
-	_, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"})
+	_, _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"})
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr.RetryAfter != 0 {
 		t.Fatalf("err = %v, want 429 with no RetryAfter", err)
@@ -131,7 +131,7 @@ func TestRetryBackoffErrorHasNoInventedWait(t *testing.T) {
 func TestRetryDisabled(t *testing.T) {
 	var calls atomic.Int32
 	c, slept, _ := retryTestClient(t, failThen(1, 429, map[string]string{"Retry-After": "1"}, &calls), WithRetry(0, 0))
-	if _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"}); err == nil {
+	if _, _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"}); err == nil {
 		t.Fatal("want error with retries disabled")
 	}
 	if calls.Load() != 1 || len(*slept) != 0 {
@@ -142,7 +142,7 @@ func TestRetryDisabled(t *testing.T) {
 func TestRetry503OnlyWithRetryAfter(t *testing.T) {
 	var calls atomic.Int32
 	c, _, _ := retryTestClient(t, failThen(1, 503, nil, &calls))
-	if _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"}); err == nil {
+	if _, _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"}); err == nil {
 		t.Fatal("bare 503 should not be retried")
 	}
 	if calls.Load() != 1 {
@@ -151,7 +151,7 @@ func TestRetry503OnlyWithRetryAfter(t *testing.T) {
 
 	calls.Store(0)
 	c, _, _ = retryTestClient(t, failThen(1, 503, map[string]string{"Retry-After": "1"}, &calls))
-	if _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"}); err != nil {
+	if _, _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"}); err != nil {
 		t.Fatalf("503 with Retry-After should be retried: %v", err)
 	}
 }
@@ -159,7 +159,7 @@ func TestRetry503OnlyWithRetryAfter(t *testing.T) {
 func TestRetryNotOnOtherErrors(t *testing.T) {
 	var calls atomic.Int32
 	c, _, _ := retryTestClient(t, failThen(1, 500, map[string]string{"Retry-After": "1"}, &calls))
-	if _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"}); err == nil {
+	if _, _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"}); err == nil {
 		t.Fatal("500 should not be retried")
 	}
 	if calls.Load() != 1 {
@@ -196,7 +196,7 @@ func TestRetrySleepCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	c.retry.sleep = sleepCtx
 	c.retry.notify = func(RetryInfo) { cancel() }
-	_, err := c.ExtractMarkdown(ctx, ExtractMarkdownRequest{URL: "https://e"})
+	_, _, err := c.ExtractMarkdown(ctx, ExtractMarkdownRequest{URL: "https://e"})
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want context.Canceled", err)
 	}

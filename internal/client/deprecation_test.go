@@ -78,7 +78,7 @@ func TestDeprecationNotifiedOncePerEndpoint(t *testing.T) {
 	}, WithDeprecationNotify(func(d Deprecation) { got = append(got, d) }))
 
 	for range 2 {
-		if _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"}); err != nil {
+		if _, _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -95,7 +95,7 @@ func TestNoDeprecationNoNotify(t *testing.T) {
 	c, _, _ := retryTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"content":"ok","url":"u"}`)
 	}, WithDeprecationNotify(func(Deprecation) { notified = true }))
-	if _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"}); err != nil {
+	if _, _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"}); err != nil {
 		t.Fatal(err)
 	}
 	if notified {

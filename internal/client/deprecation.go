@@ -22,7 +22,7 @@ type Deprecation struct {
 
 // WithDeprecationNotify registers a callback invoked when a response marks its
 // endpoint deprecated or scheduled for sunset. It fires at most once per
-// endpoint per Client, so retries and repeated calls (the MCP server) do not
+// endpoint per Client, so retries and repeated calls do not
 // repeat the warning. A nil callback is a no-op.
 func WithDeprecationNotify(fn func(Deprecation)) Option {
 	return func(c *Client) {
@@ -33,8 +33,8 @@ func WithDeprecationNotify(fn func(Deprecation)) Option {
 	}
 }
 
-// deprecationNotifier dedupes warnings per endpoint. It is shared across
-// goroutines when the MCP server runs tools concurrently, hence the mutex.
+// deprecationNotifier dedupes warnings per endpoint. The mutex keeps it safe
+// if a Client is shared across goroutines.
 type deprecationNotifier struct {
 	fn   func(Deprecation)
 	mu   sync.Mutex
