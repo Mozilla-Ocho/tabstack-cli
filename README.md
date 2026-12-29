@@ -224,9 +224,9 @@ would go out if I switched".
 Settings resolve flags first, then environment variables, then a project
 `.tabstack.toml`, then your own config file, then the built-in default.
 
-Two more environment variables have no config or flag equivalent:
-`TABSTACK_OAUTH_SCOPES` overrides the scopes requested at login (provisional,
-and unlikely to be needed), and `NO_COLOR` disables colour.
+`TABSTACK_OAUTH_SCOPES` has no config or flag equivalent: it overrides the
+scopes requested at login (provisional, and unlikely to be needed). `NO_COLOR`
+disables colour, like `--no-color`.
 
 ### Project settings
 

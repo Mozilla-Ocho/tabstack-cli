@@ -102,7 +102,7 @@ any project file. `TABSTACK_PROJECT_CONFIG=/path` selects one explicitly.
 
 ## Global flags
 
-Only `--output` and `--no-color` are accepted everywhere. The rest are
+Only `--output`, `--no-color`, and `--debug` are accepted everywhere. The rest are
 registered on the commands that read them, so passing one elsewhere is an
 `unknown flag` error, not a silent no-op.
 
