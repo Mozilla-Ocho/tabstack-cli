@@ -370,7 +370,11 @@ func newAuthSessionsCmd() *cobra.Command {
 			}
 			if jsonMode(r) {
 				// Emit the server's own shape: these are already flat records
-				// with json tags, so there is nothing to restate.
+				// with json tags, so there is nothing to restate. An empty
+				// list is [], not null, like every other list command.
+				if sessions == nil {
+					sessions = []console.SessionInfo{}
+				}
 				return emitJSON(r, sessions)
 			}
 			if len(sessions) == 0 {
