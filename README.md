@@ -549,7 +549,8 @@ apply per URL, each waiting for the time the server asks for.
 
 **Exit codes.** `0` only when every URL succeeded, otherwise `3` (`1` if
 cancelled), with
-successful results still written and a per-URL summary on stderr. A local
+successful results still written and, in pretty mode, a per-URL summary on
+stderr. A local
 problem (bad URL, flag conflict) is still `2` and happens before any request.
 
 A worked CI step:

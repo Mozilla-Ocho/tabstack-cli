@@ -139,7 +139,8 @@ with exit `2` and no network call.
 **Schema shape hint.** When a `--schema` value is a JSON object carrying none of
 `type`, `properties`, `$ref`, `allOf`, `anyOf`, `oneOf`, `not`, `enum`, `const`,
 `items`, `prefixItems`, `$defs`, `definitions`, `patternProperties`, or
-`additionalProperties`, a hint is written to **stderr** and the request proceeds
+`additionalProperties`, a hint is written to **stderr** (one `{"hint":…}` object
+under `-o json`) and the request proceeds
 unchanged. It is advisory only: it never alters stdout, the response, or the
 exit code, so do not treat its presence as a failure. It fires on `--schema` and
 `--schema-name`, never on `--data`.
@@ -467,6 +468,7 @@ command line prints plain text, so put `-o json` first.)
 | `retry` | A rate-limited call is about to be retried. | `{"retry":{"status":429,"attempt":1,"max_retries":2,"wait_ms":3000}}` |
 | `deprecation` | The API marked the endpoint deprecated or set a removal date. Printed once per endpoint. | `{"deprecation":{"method":"POST","endpoint":"/v1/extract/json","sunset":"2027-01-01T00:00:00Z","link":"https://…"}}` |
 | `warning` | A project file's `active_org` names an organisation you have not stored, so it was ignored. | `{"warning":"ignoring active_org \"acme\" from /repo/.tabstack.toml: …"}` |
+| `hint` | A `--schema` looks like example values rather than a JSON Schema. Advisory only. | `{"hint":"this schema has no JSON Schema keyword …"}` |
 | `acting_org` | `--org` is in effect. | `{"acting_org":{"id":"…","name":"Acme"}}` |
 | `debug` | `--debug` is set; one per API call. | `{"debug":{"method":"POST","status":200,"elapsed_ms":342,"trace_id":"…","ratelimit":{…}}}` |
 | `provenance` | `--provenance` is set on `extract` or `generate`; one per fetch. Fields the API did not send are left out. | `{"provenance":{"final_url":"https://example.com/","origin_status":200,"retrieved_at":"…","checksum":"sha256:…","cache":"miss","trace_id":"…"}}` |

@@ -213,7 +213,7 @@ the documents would run together on stdout with nothing to separate them.
 ### Exit codes
 
 `0` only when every URL succeeded, otherwise `3` (`1` if cancelled), with successful results still
-emitted and written and a per-URL summary on stderr. Local problems (a malformed
+emitted and written and, in pretty mode, a per-URL summary on stderr. Local problems (a malformed
 URL, a stdin conflict) are exit `2` and happen before any request, so a batch
 never fails partway through with `2`.
 
