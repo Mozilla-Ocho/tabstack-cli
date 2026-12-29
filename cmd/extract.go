@@ -63,7 +63,7 @@ func newExtractMarkdownCmd() *cobra.Command {
 			if err := validateURLs(urls); err != nil {
 				return err
 			}
-			if err := checkRawBatch(raw, len(urls), outputDir); err != nil {
+			if err := checkRawBatch(raw, len(urls), batch, outputDir); err != nil {
 				return err
 			}
 			if err := checkProvenanceBatch(provenance, len(urls), batch, outputDir); err != nil {

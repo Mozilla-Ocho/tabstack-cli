@@ -163,17 +163,19 @@ func TestCheckRawBatch(t *testing.T) {
 		name      string
 		raw       bool
 		count     int
+		batch     bool
 		outputDir string
 		wantErr   bool
 	}{
-		{"raw with one URL is fine", true, 1, "", false},
-		{"raw with several URLs on stdout is refused", true, 3, "", true},
-		{"raw with several URLs into a directory is fine", true, 3, "/tmp/x", false},
-		{"no raw, several URLs", false, 3, "", false},
+		{"raw with one URL is fine", true, 1, false, "", false},
+		{"raw with several URLs on stdout is refused", true, 3, false, "", true},
+		{"raw with --batch on stdout is refused", true, 1, true, "", true},
+		{"raw with several URLs into a directory is fine", true, 3, false, "/tmp/x", false},
+		{"no raw, several URLs", false, 3, false, "", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := checkRawBatch(tc.raw, tc.count, tc.outputDir)
+			err := checkRawBatch(tc.raw, tc.count, tc.batch, tc.outputDir)
 			if tc.wantErr {
 				if codeOf(err) != 2 {
 					t.Errorf("exit code = %d, want 2", codeOf(err))

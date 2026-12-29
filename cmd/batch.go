@@ -395,10 +395,10 @@ func addBatchFlags(f *pflag.FlagSet, concurrency *int, outputDir *string, batch,
 
 // checkRawBatch rejects the one combination that has no sensible meaning:
 // concatenating several documents onto stdout with no separator between them.
-func checkRawBatch(raw bool, count int, outputDir string) error {
-	if raw && count > 1 && outputDir == "" {
+func checkRawBatch(raw bool, count int, batch bool, outputDir string) error {
+	if raw && (count > 1 || batch) && outputDir == "" {
 		return withCode(2, errors.New(
-			"cannot use --raw with more than one URL on stdout, because the documents would run together; pass --output-dir to write one file per URL"))
+			"cannot use --raw with more than one URL or --batch on stdout, because the output would need an envelope; pass --output-dir to write one file per URL"))
 	}
 	return nil
 }
