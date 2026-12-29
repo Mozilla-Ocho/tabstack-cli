@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Mozilla-Ocho/tabstack-cli/internal/ui"
 )
 
 // withStdin points every "-" input at a string for the duration of a test, and
@@ -468,5 +471,19 @@ func TestRunExtractBatchCancelledIsInterrupt(t *testing.T) {
 	}
 	if !errors.Is(err, ErrInterrupted) {
 		t.Errorf("err = %v, want ErrInterrupted", err)
+	}
+}
+
+// TestBatchOutcomeJSONStderr: under JSON output every stderr line is a JSON
+// object, so the text summary of failed URLs is not printed there.
+func TestBatchOutcomeJSONStderr(t *testing.T) {
+	var errBuf bytes.Buffer
+	r := ui.Renderer{Out: &bytes.Buffer{}, Err: &errBuf, Mode: ui.ModeJSON}
+	err := batchOutcome(r, []batchItem{{URL: "a", Error: &batchError{Code: 3, Message: "boom"}}})
+	if codeOf(err) != 3 {
+		t.Errorf("exit code = %d, want 3", codeOf(err))
+	}
+	if errBuf.Len() != 0 {
+		t.Errorf("stderr = %q, want nothing under JSON output", errBuf.String())
 	}
 }

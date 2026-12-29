@@ -42,7 +42,7 @@ func resolveSchemaArg(schema, schemaName, storage string) (json.RawMessage, erro
 		if err != nil {
 			return nil, withCode(2, err)
 		}
-		warnUnlikelySchema(warnWriter(), raw)
+		warnUnlikelySchema(warnWriter(), warnJSON(), raw)
 		return raw, nil
 	}
 
@@ -63,7 +63,7 @@ func resolveSchemaArg(schema, schemaName, storage string) (json.RawMessage, erro
 	}
 	// Library schemas always carry a shape, but a locally edited copy might not,
 	// so the stored path gets the same hint as an inline one.
-	warnUnlikelySchema(warnWriter(), json.RawMessage(data))
+	warnUnlikelySchema(warnWriter(), warnJSON(), json.RawMessage(data))
 	return json.RawMessage(data), nil
 }
 
@@ -596,7 +596,10 @@ var schemaShapeKeywords = []string{
 // It is deliberately a hint and not an error. Schemas are server-validated, and
 // a local heuristic must never block a request that would have worked, so this
 // writes to stderr, leaves stdout untouched, and cannot affect the exit code.
-func warnUnlikelySchema(w io.Writer, raw json.RawMessage) {
+//
+// Under JSON output it is one {"hint":"..."} object, because every stderr line
+// from a product command is a JSON object there.
+func warnUnlikelySchema(w io.Writer, jsonMode bool, raw json.RawMessage) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		// Not a JSON object. `true` and `false` are valid schemas, and anything
@@ -608,12 +611,24 @@ func warnUnlikelySchema(w io.Writer, raw json.RawMessage) {
 			return
 		}
 	}
+	if jsonMode {
+		line, _ := json.Marshal(map[string]string{"hint": "this schema has no JSON Schema keyword (type, properties, $ref, ...), " +
+			"so it may describe example values rather than a shape. Ready-made schemas: `tabstack schema list`; " +
+			"design guide: https://github.com/Mozilla-Ocho/tabstack-schemas. Sending it as given; the server decides."})
+		fmt.Fprintln(w, string(line))
+		return
+	}
 	fmt.Fprintln(w, `hint: this schema has no JSON Schema keyword ("type", "properties", "$ref", ...), so it may describe example`)
 	fmt.Fprintln(w, `      values rather than a shape. A JSON Schema looks like`)
 	fmt.Fprintln(w, `      {"type":"object","properties":{"title":{"type":"string"}}}, not {"title":"string"}.`)
 	fmt.Fprintln(w, "      Ready-made schemas: `tabstack schema list`. Design guide:")
 	fmt.Fprintln(w, "      https://github.com/Mozilla-Ocho/tabstack-schemas")
 	fmt.Fprintln(w, "      Sending it as given; the server decides.")
+}
+
+// warnJSON reports whether advisory diagnostics should be JSON objects.
+func warnJSON() bool {
+	return rootApp != nil && rootApp.renderer.Mode == ui.ModeJSON
 }
 
 // warnWriter is where advisory diagnostics go. It tolerates an unpopulated

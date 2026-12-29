@@ -421,7 +421,7 @@ func TestWarnUnlikelySchema(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var buf bytes.Buffer
-			warnUnlikelySchema(&buf, json.RawMessage(tc.schema))
+			warnUnlikelySchema(&buf, false, json.RawMessage(tc.schema))
 			got := buf.Len() > 0
 			if got != tc.wantWarn {
 				t.Errorf("warned = %v, want %v (output: %q)", got, tc.wantWarn, buf.String())
@@ -456,10 +456,10 @@ func TestWarnUnlikelySchemaIsAdvisoryOnly(t *testing.T) {
 	if err := cmd.RunE(cmd, []string{"https://example.com"}); err != nil {
 		t.Fatalf("the hint changed the outcome: %v", err)
 	}
-	if !strings.Contains(errBuf.String(), "hint:") {
+	if !strings.Contains(errBuf.String(), `"hint"`) {
 		t.Errorf("no hint on stderr: %q", errBuf.String())
 	}
-	if strings.Contains(out.String(), "hint:") {
+	if strings.Contains(out.String(), "hint") {
 		t.Errorf("hint leaked into stdout, which breaks piping: %q", out.String())
 	}
 	// The result itself is still the only thing on stdout.
@@ -662,5 +662,19 @@ func TestBugReportHintCarriesTriageDetail(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("hint missing %q:\n%s", want, got)
 		}
+	}
+}
+
+// TestWarnUnlikelySchemaJSON: under JSON output the hint is one JSON object.
+func TestWarnUnlikelySchemaJSON(t *testing.T) {
+	var buf bytes.Buffer
+	warnUnlikelySchema(&buf, true, json.RawMessage(`{"title":"string"}`))
+	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("got %d lines, want 1: %q", len(lines), buf.String())
+	}
+	var obj map[string]string
+	if err := json.Unmarshal([]byte(lines[0]), &obj); err != nil || obj["hint"] == "" {
+		t.Errorf("not a {\"hint\":…} object: %q (%v)", lines[0], err)
 	}
 }

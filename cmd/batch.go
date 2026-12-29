@@ -369,10 +369,13 @@ func batchOutcome(r uiRenderer, items []batchItem) error {
 
 	// Only the per-URL detail is printed here. The count is the returned
 	// error, which the caller renders, so the two do not say the same thing
-	// twice.
-	fmt.Fprintln(r.Err, "\nfailed URLs:")
-	for _, item := range failed {
-		fmt.Fprintf(r.Err, "  %s  %s\n", item.URL, item.Error.Message)
+	// twice. Under JSON output the detail is already in each stdout envelope,
+	// and stderr carries only JSON objects, so the text summary is skipped.
+	if r.Mode != ui.ModeJSON {
+		fmt.Fprintln(r.Err, "\nfailed URLs:")
+		for _, item := range failed {
+			fmt.Fprintf(r.Err, "  %s  %s\n", item.URL, item.Error.Message)
+		}
 	}
 	return withCode(3, fmt.Errorf("%d of %d URLs failed", len(failed), len(items)))
 }
