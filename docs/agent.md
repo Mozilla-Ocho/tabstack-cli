@@ -12,7 +12,7 @@ is an ordinary request/response call, so `--timeout` applies to it and
 
 Ctrl-C (or `SIGTERM`) cancels the request in flight, so the server is told to
 stop rather than the process being killed mid-call. The CLI prints `cancelled`
-to stderr and exits `1`.
+to stderr (`{"error":"cancelled"}` under `--output json`) and exits `1`.
 
 Failure is signalled **in-band**, not by HTTP status: a `task:completed` event
 carrying `success:false`, or an `error` event. Both map to exit code `3`, so

@@ -85,7 +85,7 @@ working directory and stopping at the repository root or `$HOME`. It sits
 between environment variables and the user's config: **flags > env > project >
 user config > default**.
 
-It may set only `active_org`, `storage`, `output`, `effort`, `geo`, `timeout`,
+It may set only `active_org` (used by `extract`, `generate`, and `agent`; `keys` and `auth status` still use your own active organisation), `storage`, `output`, `effort`, `geo`, `timeout`,
 `max_duration`, `concurrency`, and `max_retries`. Credentials (`api_key`,
 `session`, `orgs`) and endpoints (`base_url`, `auth_url`) are **rejected with
 exit `2`**, so a cloned repository can neither carry a key nor redirect where
@@ -534,9 +534,9 @@ drift between releases. Branch on the code, never on the message.
   exists for exactly this and exits `1` on expiry naming the elapsed time. In CI
   always set one, or a stalled run burns the whole job timeout.
 - **`SIGINT` and `SIGTERM` cancel the in-flight request** rather than killing
-  the process, so the server is told to stop. The CLI prints `cancelled` to
-  stderr and exits `1`. That is a plain line, not the usual styled error block,
-  so do not parse it as a failure message.
+  the process, so the server is told to stop. The CLI exits `1`; under
+  `-o json` stderr carries `{"error":"cancelled"}`, and in pretty mode a plain
+  `cancelled` line. This applies to batches too.
 - **Irreversible remote actions confirm.** `keys revoke`, `auth logout --all`,
   and `auth sessions --revoke` prompt on a terminal and **exit `2` without one**.
   Always pass `--yes` when driving them non-interactively.

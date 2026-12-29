@@ -114,10 +114,8 @@ fi
 
 # Confirm a key resolves before spending time/credits.
 #
-# This used to grep pretty output for "API key configured", a string the CLI has
-# never printed, so the preflight failed unconditionally and the whole script
-# was unrunnable. Read the machine-readable status instead, which exists for
-# exactly this, and match on substrings so jq is not a dependency.
+# Read the machine-readable status rather than grepping pretty output, whose
+# wording is not stable, and match on substrings so jq is not a dependency.
 status_json="$("$BIN" auth status --output json 2>/dev/null || true)"
 case "$status_json" in
   *'"api_key_stored":true'* | *'"env_override":true'*) ;;
@@ -176,7 +174,7 @@ run_expect_fail "agent input missing --data" 2 -- agent input some-request-id
 
 SCHEMA_STORE="$TMP/schemas"
 
-run "schema list (library)"        -- schema list
+run "schema list (library)"        -- schema list --storage "$SCHEMA_STORE"
 run "schema pull"                  -- schema pull job-posting --storage "$SCHEMA_STORE"
 run "schema pull (idempotent)"     -- schema pull job-posting --storage "$SCHEMA_STORE"
 run "schema status (local)"        -- schema status --local --storage "$SCHEMA_STORE"
