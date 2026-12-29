@@ -1,11 +1,15 @@
 package cmd
 
 import (
+	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/Mozilla-Ocho/tabstack-cli/internal/client"
 	"github.com/Mozilla-Ocho/tabstack-cli/internal/config"
 	"github.com/Mozilla-Ocho/tabstack-cli/internal/ui"
 )
@@ -77,14 +81,13 @@ func TestFlagPlacement(t *testing.T) {
 		has  []string
 		hasA []string // must NOT be present
 	}{
-		{"extract", []string{"api-key", "base-url", "timeout", "retries", "org"}, nil},
-		{"generate", []string{"api-key", "base-url", "timeout", "retries", "org"}, nil},
-		{"agent", []string{"api-key", "base-url", "timeout", "retries", "org"}, nil},
-		{"mcp", []string{"api-key", "base-url", "timeout", "retries", "auth-url"}, []string{"org"}},
-		{"keys", []string{"auth-url", "org"}, []string{"api-key", "base-url", "timeout", "retries"}},
-		{"auth", []string{"auth-url"}, []string{"api-key", "base-url", "timeout", "retries"}},
-		{"config", []string{"base-url", "auth-url"}, []string{"api-key", "timeout", "retries"}},
-		{"schema", nil, []string{"api-key", "base-url", "auth-url", "timeout", "retries", "org"}},
+		{"extract", []string{"api-key", "base-url", "timeout", "max-retries", "org"}, nil},
+		{"generate", []string{"api-key", "base-url", "timeout", "max-retries", "org"}, nil},
+		{"agent", []string{"api-key", "base-url", "timeout", "max-retries", "org"}, nil},
+		{"keys", []string{"auth-url", "org"}, []string{"api-key", "base-url", "timeout", "max-retries"}},
+		{"auth", []string{"auth-url"}, []string{"api-key", "base-url", "timeout", "max-retries"}},
+		{"config", []string{"base-url", "auth-url"}, []string{"api-key", "timeout", "max-retries"}},
+		{"schema", nil, []string{"api-key", "base-url", "auth-url", "timeout", "max-retries", "org"}},
 	}
 
 	for _, tc := range cases {
@@ -102,7 +105,7 @@ func TestFlagPlacement(t *testing.T) {
 	}
 
 	// Only the flags every command uses stay on the root.
-	for _, name := range []string{"api-key", "base-url", "auth-url", "timeout", "retries", "org"} {
+	for _, name := range []string{"api-key", "base-url", "auth-url", "timeout", "max-retries", "org"} {
 		if root.PersistentFlags().Lookup(name) != nil {
 			t.Errorf("--%s is still a root persistent flag", name)
 		}
@@ -226,7 +229,7 @@ func TestNewRootCmdWiring(t *testing.T) {
 	for _, c := range NewRootCmd().Commands() {
 		sub[c.Name()] = true
 	}
-	for _, want := range []string{"agent", "extract", "generate", "schema", "auth"} {
+	for _, want := range []string{"agent", "extract", "generate", "schema", "auth", "agent-guide"} {
 		if !sub[want] {
 			t.Errorf("root subcommand %q not registered", want)
 		}
@@ -307,5 +310,44 @@ func TestGlobalBooleanFlagsParseBeforeSubcommand(t *testing.T) {
 				t.Errorf("%s before the subcommand resolved to %q, want the markdown command", flag, got)
 			}
 		})
+	}
+}
+
+func TestJSONOutput(t *testing.T) {
+	isolate(t)
+	for flag, want := range map[string]bool{"json": true, "pretty": false, "bogus": false, "": true} {
+		flagOutput = flag
+		if got := JSONOutput(); got != want {
+			t.Errorf("JSONOutput() with --output %q = %v, want %v", flag, got, want)
+		}
+	}
+}
+
+func TestPrintJSONErrorRateLimited(t *testing.T) {
+	var buf bytes.Buffer
+	PrintJSONError(&buf, withCode(3, &client.APIError{StatusCode: 429, Message: "slow down", RetryAfter: 12 * time.Second}))
+	var got struct {
+		Error             string `json:"error"`
+		Status            int    `json:"status"`
+		RetryAfterSeconds int64  `json:"retry_after_seconds"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatalf("not JSON: %v: %q", err, buf.String())
+	}
+	if got.Status != 429 || got.RetryAfterSeconds != 12 || got.Error != "api error (429): slow down (retry after 12s)" {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestPrintActingOrg(t *testing.T) {
+	var buf bytes.Buffer
+	printActingOrg(ui.Renderer{Err: &buf, Mode: ui.ModeJSON}, "org_1", "Acme")
+	if got := strings.TrimSpace(buf.String()); got != `{"acting_org":{"id":"org_1","name":"Acme"}}` {
+		t.Errorf("json = %s", got)
+	}
+	buf.Reset()
+	printActingOrg(ui.Renderer{Err: &buf, Mode: ui.ModePretty}, "org_1", "Acme")
+	if got := buf.String(); got != "acting as organisation Acme (org_1)\n" {
+		t.Errorf("pretty = %q", got)
 	}
 }

@@ -190,8 +190,8 @@ func projectSettingLines(pc *config.ProjectConfig) []string {
 	if pc.Concurrency != nil {
 		add("concurrency", strconv.Itoa(*pc.Concurrency))
 	}
-	if pc.Retries != nil {
-		add("retries", strconv.Itoa(*pc.Retries))
+	if pc.MaxRetries != nil {
+		add("max_retries", strconv.Itoa(*pc.MaxRetries))
 	}
 	if len(out) == 0 {
 		out = append(out, "(no settings)")

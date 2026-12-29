@@ -22,70 +22,45 @@ func TestNewTrimsTrailingSlash(t *testing.T) {
 func TestWithTimeout(t *testing.T) {
 	c := New("k", "https://x", WithTimeout(5*time.Second))
 	if c.timeout != 5*time.Second {
-		t.Errorf("timeout = %v, want 5s", c.timeout)
+		t.Errorf("timeout = %v", c.timeout)
 	}
-	// The timeout must not land on the http.Client: that would cover reading
-	// the response body and so cut SSE streams off. See TestTimeoutSpares...
 	if c.http.Timeout != 0 {
-		t.Errorf("http.Client.Timeout = %v, want 0 (would cut streams)", c.http.Timeout)
+		t.Errorf("shared http.Client.Timeout = %v, want 0 so streams are untimed", c.http.Timeout)
+	}
+	if got := c.timedHTTP().Timeout; got != 5*time.Second {
+		t.Errorf("timedHTTP().Timeout = %v", got)
 	}
 }
 
-// TestTimeoutAppliesToJSON checks the configured timeout actually bounds a
-// non-streaming call whose server is slower than the deadline.
-func TestTimeoutAppliesToJSON(t *testing.T) {
-	release := make(chan struct{})
+func TestTimeoutAppliesToJSONNotStreams(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-release:
-		case <-r.Context().Done():
+		if r.URL.Path == "/research" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			time.Sleep(150 * time.Millisecond)
+			_, _ = io.WriteString(w, "event: complete\ndata: {\"report\":\"ok\"}\n\n")
+			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{}`))
+		time.Sleep(150 * time.Millisecond)
+		_, _ = io.WriteString(w, `{"content":"x"}`)
 	}))
-	defer srv.Close()
-	defer close(release)
+	t.Cleanup(srv.Close)
+	c := New("k", srv.URL, WithTimeout(50*time.Millisecond), WithRetry(0, 0))
 
-	c := New("k", srv.URL, WithTimeout(50*time.Millisecond))
-	var out map[string]any
-	err := c.doJSON(context.Background(), "/slow", nil, &out)
-	if err == nil {
-		t.Fatal("doJSON succeeded, want a timeout error")
+	if _, _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"}); err == nil {
+		t.Error("ExtractMarkdown: want a timeout error, got nil")
 	}
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("err = %v, want context.DeadlineExceeded", err)
-	}
-}
 
-// TestTimeoutSparesStreams is the regression test for the bug this replaces:
-// WithTimeout used to set http.Client.Timeout, which bounds the whole exchange
-// including the body, so `--timeout 30s` silently killed every SSE stream at
-// 30s. A stream that dribbles events past the deadline must still complete.
-func TestTimeoutSparesStreams(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.WriteHeader(http.StatusOK)
-		flusher := w.(http.Flusher)
-		for range 3 {
-			_, _ = io.WriteString(w, "event: tick\ndata: {\"n\":1}\n\n")
-			flusher.Flush()
-			time.Sleep(30 * time.Millisecond)
-		}
-	}))
-	defer srv.Close()
-
-	// A timeout far shorter than the stream's total lifetime.
-	c := New("k", srv.URL, WithTimeout(20*time.Millisecond))
-	var events int
-	err := c.doStream(context.Background(), "/stream", nil, func(Event) error {
-		events++
+	var got []string
+	err := c.Research(context.Background(), ResearchRequest{Query: "q"}, func(e Event) error {
+		got = append(got, e.Name)
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("doStream returned %v, want the stream to outlive the timeout", err)
+		t.Fatalf("Research outlived the timeout and should still succeed: %v", err)
 	}
-	if events != 3 {
-		t.Errorf("got %d events, want 3", events)
+	if len(got) != 1 || got[0] != "complete" {
+		t.Errorf("events = %v, want [complete]", got)
 	}
 }
 
@@ -143,7 +118,7 @@ func TestExtractMarkdownSuccess(t *testing.T) {
 		_, _ = io.WriteString(w, `{"content":"# Hi","url":"https://e","metadata":{"title":"T"}}`)
 	})
 
-	resp, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"})
+	resp, _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +134,7 @@ func TestExtractJSONReturnsRaw(t *testing.T) {
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"any":"shape","n":[1,2]}`)
 	})
-	raw, err := c.ExtractJSON(context.Background(), ExtractJSONRequest{
+	raw, _, err := c.ExtractJSON(context.Background(), ExtractJSONRequest{
 		URL:        "https://e",
 		JSONSchema: json.RawMessage(`{"type":"object"}`),
 	})
@@ -176,7 +151,7 @@ func TestAPIErrorDecoding(t *testing.T) {
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = io.WriteString(w, `{"error":"bad schema"}`)
 	})
-	_, err := c.ExtractJSON(context.Background(), ExtractJSONRequest{URL: "https://e"})
+	_, _, err := c.ExtractJSON(context.Background(), ExtractJSONRequest{URL: "https://e"})
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) {
 		t.Fatalf("err = %v, want *APIError", err)
@@ -195,7 +170,7 @@ func TestAPIErrorPlainBody(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = io.WriteString(w, "  upstream exploded  ")
 	})
-	_, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "x"})
+	_, _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "x"})
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) {
 		t.Fatalf("err = %v", err)
@@ -242,19 +217,9 @@ func TestAPIErrorMessage(t *testing.T) {
 			notSubstrs:  []string{"auth login"},
 		},
 		{
-			name:        "429 without Retry-After",
-			err:         APIError{StatusCode: 429, Message: "Too Many Requests"},
-			wantSubstrs: []string{"api error (429)", "Rate limited", "backoff"},
-		},
-		{
-			name:        "429 with numeric Retry-After gets a unit",
-			err:         APIError{StatusCode: 429, Message: "Too Many Requests", RetryAfter: "30"},
-			wantSubstrs: []string{"Rate limited", "retry after 30s"},
-		},
-		{
-			name:        "429 with an HTTP-date Retry-After is passed through",
-			err:         APIError{StatusCode: 429, RetryAfter: "Wed, 21 Oct 2026 07:28:00 GMT"},
-			wantSubstrs: []string{"retry after Wed, 21 Oct 2026 07:28:00 GMT"},
+			name:        "429 with a server wait",
+			err:         APIError{StatusCode: 429, Message: "Too Many Requests", RetryAfter: 30 * time.Second},
+			wantSubstrs: []string{"api error (429): Too Many Requests (retry after 30s)"},
 		},
 		{
 			name:        "trace id present",
@@ -288,28 +253,19 @@ func TestAPIErrorMessage(t *testing.T) {
 					t.Errorf("unexpected %q in %q", no, got)
 				}
 			}
-			if strings.HasPrefix(got, "api") {
-				t.Errorf("message starts with an acronym, fang will render it as \"Api\": %q", got)
-			}
 		})
 	}
 }
 
-// TestDecodeErrorCapturesHeaders checks the two headers are read off the
-// response rather than only being reachable under --debug.
+// TestDecodeErrorCapturesHeaders checks the trace id is read off the response
+// rather than only being reachable under --debug. Retry-After is covered by the
+// retry tests: send sets RetryAfter once retries are spent.
 func TestDecodeErrorCapturesHeaders(t *testing.T) {
 	cases := []struct {
-		name           string
-		headers        map[string]string
-		wantTrace      string
-		wantRetryAfter string
+		name      string
+		headers   map[string]string
+		wantTrace string
 	}{
-		{
-			name:           "both present",
-			headers:        map[string]string{"X-Trace-Id": "trace-abc", "Retry-After": "12"},
-			wantTrace:      "trace-abc",
-			wantRetryAfter: "12",
-		},
 		{
 			name:      "trace only",
 			headers:   map[string]string{"X-Trace-Id": "trace-xyz"},
@@ -324,13 +280,13 @@ func TestDecodeErrorCapturesHeaders(t *testing.T) {
 				for k, v := range tc.headers {
 					w.Header().Set(k, v)
 				}
-				w.WriteHeader(http.StatusTooManyRequests)
+				w.WriteHeader(http.StatusBadRequest)
 				_, _ = io.WriteString(w, `{"error":"slow down"}`)
 			}))
 			defer srv.Close()
 
 			c := New("k", srv.URL)
-			err := c.doJSON(context.Background(), "/x", nil, nil)
+			_, err := c.doJSON(context.Background(), "/x", nil, nil)
 
 			var apiErr *APIError
 			if !errors.As(err, &apiErr) {
@@ -338,9 +294,6 @@ func TestDecodeErrorCapturesHeaders(t *testing.T) {
 			}
 			if apiErr.TraceID != tc.wantTrace {
 				t.Errorf("TraceID = %q, want %q", apiErr.TraceID, tc.wantTrace)
-			}
-			if apiErr.RetryAfter != tc.wantRetryAfter {
-				t.Errorf("RetryAfter = %q, want %q", apiErr.RetryAfter, tc.wantRetryAfter)
 			}
 			if apiErr.Message != "slow down" {
 				t.Errorf("Message = %q", apiErr.Message)
@@ -473,7 +426,7 @@ func TestContextCancellation(t *testing.T) {
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := c.ExtractMarkdown(ctx, ExtractMarkdownRequest{URL: "x"})
+	_, _, err := c.ExtractMarkdown(ctx, ExtractMarkdownRequest{URL: "x"})
 	if err == nil {
 		t.Fatal("expected cancellation error")
 	}

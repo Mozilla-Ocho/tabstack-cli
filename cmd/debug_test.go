@@ -3,7 +3,6 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
-	"io"
 	"strings"
 	"testing"
 	"time"
@@ -94,68 +93,85 @@ func TestDebugLineOmitsAbsentFields(t *testing.T) {
 	}
 }
 
-// TestRetrySinkVisibility pins when a retry is mentioned. Pretty mode says so
-// unprompted, because a command that pauses for seconds otherwise looks hung.
-// JSON mode stays quiet unless --debug is set, so a machine consumer's stderr
-// is no noisier than before.
-func TestRetrySinkVisibility(t *testing.T) {
-	cases := []struct {
-		name    string
-		mode    ui.OutputMode
-		debug   bool
-		wantNil bool
-	}{
-		{"pretty without debug still reports", ui.ModePretty, false, false},
-		{"pretty with debug reports", ui.ModePretty, true, false},
-		{"json without debug stays quiet", ui.ModeJSON, false, true},
-		{"json with debug reports", ui.ModeJSON, true, false},
+func TestRetryLine(t *testing.T) {
+	got := retryLine(client.RetryInfo{Attempt: 1, MaxRetries: 2, Status: 429, Wait: 3 * time.Second})
+	if want := "429 too many requests, retrying in 3s (1/2)"; got != want {
+		t.Errorf("retryLine = %q, want %q", got, want)
 	}
+}
 
+func TestRetrySinkJSONToStderr(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	r := ui.Renderer{Out: &out, Err: &errBuf, Mode: ui.ModeJSON, Styles: ui.NewStyles(true)}
+	retrySink(r)(client.RetryInfo{Attempt: 2, MaxRetries: 2, Status: 503, Wait: 1500 * time.Millisecond})
+
+	if out.Len() != 0 {
+		t.Errorf("retry notice leaked to stdout: %q", out.String())
+	}
+	var got struct {
+		Retry struct {
+			Status     int   `json:"status"`
+			Attempt    int   `json:"attempt"`
+			MaxRetries int   `json:"max_retries"`
+			WaitMS     int64 `json:"wait_ms"`
+		} `json:"retry"`
+	}
+	if err := json.Unmarshal(errBuf.Bytes(), &got); err != nil {
+		t.Fatalf("stderr not JSON: %v: %q", err, errBuf.String())
+	}
+	if got.Retry.Status != 503 || got.Retry.Attempt != 2 || got.Retry.MaxRetries != 2 || got.Retry.WaitMS != 1500 {
+		t.Errorf("retry = %+v", got.Retry)
+	}
+}
+
+func TestDeprecationLine(t *testing.T) {
+	since := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	sunset := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	cases := []struct {
+		d    client.Deprecation
+		want string
+	}{
+		{
+			client.Deprecation{Method: "POST", Endpoint: "/v1/extract/json", Since: since, Sunset: sunset, Link: "https://docs.example/dep"},
+			"POST /v1/extract/json is deprecated (since 2026-01-01) and is scheduled for removal on 2027-01-01. Upgrade tabstack, or check the API changelog: https://docs.example/dep",
+		},
+		{
+			client.Deprecation{Method: "POST", Endpoint: "/v1/research"},
+			"POST /v1/research is deprecated. Upgrade tabstack, or check the API changelog",
+		},
+		{
+			client.Deprecation{Method: "POST", Endpoint: "/v1/automate", Sunset: sunset},
+			"POST /v1/automate is scheduled for removal on 2027-01-01. Upgrade tabstack, or check the API changelog",
+		},
+	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			var buf bytes.Buffer
-			r := ui.Renderer{Out: io.Discard, Err: &buf, Mode: tc.mode, Styles: ui.NewStyles(true)}
-			sink := retrySink(r, tc.debug)
+		if got := deprecationLine(tc.d); got != tc.want {
+			t.Errorf("deprecationLine =\n%q\nwant\n%q", got, tc.want)
+		}
+	}
+}
 
-			if tc.wantNil {
-				if sink != nil {
-					t.Fatal("expected no sink, so the client is not asked to report")
-				}
-				return
-			}
-			if sink == nil {
-				t.Fatal("expected a sink")
-			}
-
-			sink(client.RetryInfo{
-				Method: "POST", URL: "https://api.test/x",
-				Attempt: 1, Remaining: 1,
-				StatusCode: 429, Wait: 500 * time.Millisecond, TraceID: "t-1",
-			})
-			got := buf.String()
-			if tc.mode == ui.ModeJSON {
-				var payload struct {
-					Retry struct {
-						Status    int    `json:"status"`
-						WaitMS    int64  `json:"wait_ms"`
-						Attempt   int    `json:"attempt"`
-						Remaining int    `json:"remaining"`
-						TraceID   string `json:"trace_id"`
-					} `json:"retry"`
-				}
-				if err := json.Unmarshal([]byte(strings.TrimSpace(got)), &payload); err != nil {
-					t.Fatalf("not valid JSON: %v (%q)", err, got)
-				}
-				if payload.Retry.Status != 429 || payload.Retry.WaitMS != 500 || payload.Retry.TraceID != "t-1" {
-					t.Errorf("payload = %+v", payload.Retry)
-				}
-				return
-			}
-			for _, want := range []string{"retry", "429", "500ms", "attempt 1", "1 left", "t-1"} {
-				if !strings.Contains(got, want) {
-					t.Errorf("line missing %q: %q", want, got)
-				}
-			}
-		})
+func TestDeprecationSinkJSONToStderr(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	r := ui.Renderer{Out: &out, Err: &errBuf, Mode: ui.ModeJSON, Styles: ui.NewStyles(true)}
+	deprecationSink(r)(client.Deprecation{
+		Method: "POST", Endpoint: "/v1/extract/json",
+		Sunset: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
+	})
+	if out.Len() != 0 {
+		t.Errorf("warning leaked to stdout: %q", out.String())
+	}
+	var got struct {
+		Deprecation struct {
+			Endpoint string `json:"endpoint"`
+			Since    string `json:"since"`
+			Sunset   string `json:"sunset"`
+		} `json:"deprecation"`
+	}
+	if err := json.Unmarshal(errBuf.Bytes(), &got); err != nil {
+		t.Fatalf("stderr not JSON: %v: %q", err, errBuf.String())
+	}
+	if got.Deprecation.Endpoint != "/v1/extract/json" || got.Deprecation.Sunset != "2027-01-01T00:00:00Z" || got.Deprecation.Since != "" {
+		t.Errorf("deprecation = %+v", got.Deprecation)
 	}
 }

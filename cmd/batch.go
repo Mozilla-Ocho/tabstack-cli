@@ -403,6 +403,17 @@ func checkRawBatch(raw bool, count int, outputDir string) error {
 	return nil
 }
 
+// checkProvenanceBatch rejects --provenance on a batch run. Provenance is one
+// stderr record per fetch for a single result; interleaved across a batch it
+// could not be matched to its URL, so it is limited to the single-URL form.
+func checkProvenanceBatch(provenance bool, count int, batch bool, outputDir string) error {
+	if provenance && (count > 1 || batch || outputDir != "") {
+		return withCode(2, errors.New(
+			"cannot use --provenance with more than one URL, --batch, or --output-dir; run one URL at a time to see where it came from"))
+	}
+	return nil
+}
+
 // runExtractBatch is the shared tail of the batch-capable commands: fetch
 // everything, write or print each result as it becomes ready, then summarise.
 func runExtractBatch(ctx context.Context, urls []string, opts batchOptions, fetch fetchFunc, prettyBody func(batchItem) string) error {

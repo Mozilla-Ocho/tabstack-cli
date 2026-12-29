@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -22,12 +21,9 @@ type Client struct {
 	baseURL string
 	http    *http.Client
 	timeout time.Duration
+	retry   retryPolicy
 
-	retries     int
-	retryNotify func(RetryInfo)
-	// retryBase overrides the first backoff step. Only tests set it, so they do
-	// not pay real backoff time.
-	retryBase time.Duration
+	deprecation *deprecationNotifier
 }
 
 // Option configures a Client.
@@ -38,45 +34,40 @@ func WithHTTPClient(h *http.Client) Option {
 	return func(c *Client) { c.http = h }
 }
 
-// WithTimeout sets the per-request timeout for non-streaming calls. It is
-// deliberately not an http.Client.Timeout: that covers reading the response
-// body too, so it would cut a long-lived SSE stream off mid-flight. Instead the
-// duration is stored here and doJSON alone applies it to its request context,
-// leaving doStream genuinely untimed. Keeping it off the http.Client also means
-// this composes with WithHTTPClient and WithDebug in any order.
+// WithTimeout sets the per-attempt timeout for non-streaming calls. It is
+// stored on the Client rather than on the shared http.Client: an
+// http.Client.Timeout also covers reading the body, so on the client streams
+// use it would cut a long-lived SSE stream off mid-flight. send applies it to
+// each JSON attempt only (see timedHTTP).
 func WithTimeout(d time.Duration) Option {
 	return func(c *Client) { c.timeout = d }
 }
 
-// WithRetries sets how many times a failed request is retried. Zero disables
-// retrying entirely, so exactly one attempt is made.
-func WithRetries(n int) Option {
-	return func(c *Client) {
-		if n < 0 {
-			n = 0
-		}
-		c.retries = n
+// timedHTTP returns the http.Client for one non-streaming attempt: a shallow
+// copy of c.http carrying the configured timeout, so the deadline covers that
+// attempt's body read and resets on each retry. Streams use c.http directly.
+func (c *Client) timedHTTP() *http.Client {
+	if c.timeout <= 0 {
+		return c.http
 	}
-}
-
-// WithRetryNotify installs a sink called once per retried attempt, so a slow
-// run is explicable rather than looking like a hang. The sink takes a plain
-// struct: the client package must not depend on the ui package.
-func WithRetryNotify(fn func(RetryInfo)) Option {
-	return func(c *Client) { c.retryNotify = fn }
+	hc := *c.http
+	hc.Timeout = c.timeout
+	return &hc
 }
 
 // New constructs a Client. baseURL should not carry a trailing slash; we
 // normalise it anyway to keep path joining predictable.
-//
-// Retrying is off unless asked for. The CLI passes DefaultRetries, matching the
-// SDKs, but a zero value here keeps New itself predictable for callers and
-// tests that want exactly one attempt.
 func New(apiKey, baseURL string, opts ...Option) *Client {
 	c := &Client{
 		apiKey:  apiKey,
 		baseURL: strings.TrimRight(baseURL, "/"),
 		http:    &http.Client{},
+		retry: retryPolicy{
+			maxRetries: DefaultMaxRetries,
+			maxWait:    DefaultMaxRetryWait,
+			sleep:      sleepCtx,
+			now:        time.Now,
+		},
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -90,67 +81,48 @@ type APIError struct {
 	StatusCode int
 	Message    string
 
-	// TraceID is the x-trace-id response header, the id to quote in a support
-	// request. It was previously only reachable under --debug, which is exactly
-	// backwards: a failure is when you want it, and --debug is what you have to
-	// have known to pass beforehand.
-	TraceID string
+	// RetryAfter is the wait the server asked for on a rate-limited (429) or
+	// unavailable (503) response, zero when it gave none. It is set once the
+	// client's own retries are spent or the wait exceeded what it will block on.
+	RetryAfter time.Duration
 
-	// RetryAfter is the Retry-After header verbatim, kept as sent rather than
-	// parsed because the header may be either a seconds count or an HTTP date.
-	RetryAfter string
+	// TraceID is the x-trace-id response header, the id to quote in a support
+	// request. Carrying it on the error means a failure shows it without the
+	// caller having known to pass --debug beforehand.
+	TraceID string
 }
 
 func (e *APIError) Error() string {
-	var b strings.Builder
-
-	// Lead with a plain word. fang title-cases the first word of a rendered
-	// error, so a message starting "api" reached users as "Api error (401)".
-	// Keeping the literal "api error (NNN):" substring intact means anything
-	// grepping stderr for it matches, which it did not while fang mangled it.
-	b.WriteString("request failed: ")
+	var msg string
 	if e.Message != "" {
-		fmt.Fprintf(&b, "api error (%d): %s", e.StatusCode, e.Message)
+		msg = fmt.Sprintf("api error (%d): %s", e.StatusCode, e.Message)
 	} else {
-		fmt.Fprintf(&b, "api error: status %d", e.StatusCode)
+		msg = fmt.Sprintf("api error: status %d", e.StatusCode)
+	}
+	if e.RetryAfter > 0 {
+		msg += fmt.Sprintf(" (retry after %s)", e.RetryAfter.Round(time.Second))
 	}
 	if g := e.guidance(); g != "" {
-		b.WriteString(". ")
-		b.WriteString(g)
+		msg += ". " + g
 	}
 	if e.TraceID != "" {
-		fmt.Fprintf(&b, " (trace id %s)", e.TraceID)
+		msg += fmt.Sprintf(" (trace id %s)", e.TraceID)
 	}
-	return b.String()
+	return msg
 }
 
-// guidance turns the status code into the next thing to try. Only the three
-// statuses with a specific, actionable cause get one; a generic "check your
-// request" on everything else would be noise. Kept out of Error's happy path so
-// the wording lives in one readable place.
+// guidance turns the status code into the next thing to try. Only statuses with
+// a specific, actionable cause get one; a generic "check your request" on
+// everything else would be noise. A 429 needs none: the retry-after suffix, or
+// the documented wait-and-retry rule, already says what to do.
 func (e *APIError) guidance() string {
 	switch e.StatusCode {
 	case http.StatusUnauthorized:
 		return "The key may be revoked or expired: run `tabstack auth login`, or check `tabstack auth status`"
 	case http.StatusForbidden:
 		return "The key may belong to a different organisation: check `tabstack auth status`, and --org if you passed it"
-	case http.StatusTooManyRequests:
-		if e.RetryAfter != "" {
-			return "Rate limited: retry after " + humanRetryAfter(e.RetryAfter)
-		}
-		return "Rate limited: retry with backoff, or reduce concurrency"
 	}
 	return ""
-}
-
-// humanRetryAfter renders a Retry-After value for display. The header is either
-// a seconds count or an HTTP date; a bare number reads better with a unit, and
-// anything else is passed through untouched rather than guessed at.
-func humanRetryAfter(v string) string {
-	if secs, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
-		return (time.Duration(secs) * time.Second).String()
-	}
-	return v
 }
 
 // newRequest builds a POST request to path with body marshalled as JSON.
@@ -174,158 +146,58 @@ func (c *Client) newRequest(ctx context.Context, path string, body any) (*http.R
 }
 
 // doJSON sends a request expecting a single JSON response, decoding it into out.
-// It is used by the non-streaming endpoints (extract, generate, input), and is
-// the only place the configured timeout applies: see WithTimeout.
-func (c *Client) doJSON(ctx context.Context, path string, body, out any) error {
-	// The deadline wraps the whole retry loop, not each attempt, so backoff
-	// cannot extend --timeout and a wedged server cannot outlive it.
-	if c.timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, c.timeout)
-		defer cancel()
-	}
-
-	var lastErr error
-	for attempt := 1; ; attempt++ {
-		// Rebuilt per attempt: newRequest marshals from the body value, so the
-		// payload is replayable. Reusing one *http.Request would send an
-		// already-drained reader on the second try.
+// It is used by the non-streaming endpoints (extract, generate, input). It
+// returns the response headers on success so callers can read metadata the API
+// sends outside the body, such as provenance (see Source).
+func (c *Client) doJSON(ctx context.Context, path string, body, out any) (http.Header, error) {
+	resp, err := c.send(ctx, true, func() (*http.Request, error) {
 		req, err := c.newRequest(ctx, path, body)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		req.Header.Set("Accept", "application/json")
-
-		resp, err := c.http.Do(req)
-		if err != nil {
-			// A transport error is worth another go, unless the context is the
-			// reason we failed: retrying a cancelled or timed-out call is
-			// pointless and would mask the deadline.
-			if ctx.Err() != nil {
-				return err
-			}
-			lastErr = err
-			if !c.waitBeforeRetry(ctx, attempt, req, 0, err.Error(), "", "") {
-				return lastErr
-			}
-			continue
-		}
-
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			apiErr := decodeError(resp)
-			resp.Body.Close()
-
-			var status int
-			var retryAfter, traceID string
-			if e, ok := apiErr.(*APIError); ok {
-				status, retryAfter, traceID = e.StatusCode, e.RetryAfter, e.TraceID
-			}
-			if !retryableStatus(status) {
-				return apiErr
-			}
-			lastErr = apiErr
-			if !c.waitBeforeRetry(ctx, attempt, req, status, "", retryAfter, traceID) {
-				return lastErr
-			}
-			continue
-		}
-
-		defer resp.Body.Close()
-		if out == nil {
-			_, _ = io.Copy(io.Discard, resp.Body)
-			return nil
-		}
-		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-			return fmt.Errorf("decode response: %w", err)
-		}
-		return nil
-	}
-}
-
-// waitBeforeRetry reports whether another attempt should be made, sleeping for
-// the backoff if so. It returns false when the retry budget is spent or the
-// context ended during the wait, in which case the caller returns the last
-// error rather than the context's.
-func (c *Client) waitBeforeRetry(ctx context.Context, attempt int, req *http.Request, status int, errText, retryAfter, traceID string) bool {
-	if attempt > c.retries {
-		return false
-	}
-	wait := c.retryDelay(attempt, retryAfter)
-	c.notifyRetry(RetryInfo{
-		Method:     req.Method,
-		URL:        req.URL.String(),
-		Attempt:    attempt,
-		Remaining:  c.retries - attempt,
-		StatusCode: status,
-		Err:        errText,
-		Wait:       wait,
-		TraceID:    traceID,
+		return req, nil
 	})
-	return sleepFor(ctx, wait) == nil
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if out == nil {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return resp.Header, nil
+	}
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return nil, fmt.Errorf("decode response: %w", err)
+	}
+	return resp.Header, nil
 }
 
 // doStream sends a request expecting an SSE stream, invoking fn for each event.
-// It never applies the configured timeout, cancellation flows through ctx.
-//
-// Retrying here is deliberately limited to **establishing** the stream. A
-// request that comes back non-2xx, or fails at the transport, produced no
-// events, so replaying it is safe and is the same transient-failure case
-// doJSON handles. Once the server answers 2xx the retry loop is over for good:
-// the task is running, events may already have been delivered to fn, and there
-// is no way to replay a partially consumed stream without either duplicating
-// work the caller has seen or silently dropping the part it has not. A resume
-// would need a server-side cursor, which the protocol does not offer.
+// It does not impose a client-level timeout, cancellation flows through ctx.
+// Retries only cover the initial response: once the stream has started, a
+// failure is reported in-band and never replayed.
 func (c *Client) doStream(ctx context.Context, path string, body any, fn func(Event) error) error {
-	var lastErr error
-	for attempt := 1; ; attempt++ {
+	resp, err := c.send(ctx, false, func() (*http.Request, error) {
 		req, err := c.newRequest(ctx, path, body)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		req.Header.Set("Accept", "text/event-stream")
-
-		resp, err := c.http.Do(req)
-		if err != nil {
-			if ctx.Err() != nil {
-				return err
-			}
-			lastErr = err
-			if !c.waitBeforeRetry(ctx, attempt, req, 0, err.Error(), "", "") {
-				return lastErr
-			}
-			continue
-		}
-
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			apiErr := decodeError(resp)
-			resp.Body.Close()
-
-			var status int
-			var retryAfter, traceID string
-			if e, ok := apiErr.(*APIError); ok {
-				status, retryAfter, traceID = e.StatusCode, e.RetryAfter, e.TraceID
-			}
-			if !retryableStatus(status) {
-				return apiErr
-			}
-			lastErr = apiErr
-			if !c.waitBeforeRetry(ctx, attempt, req, status, "", retryAfter, traceID) {
-				return lastErr
-			}
-			continue
-		}
-
-		// Past this line the stream is live. Whatever ParseSSE returns, and
-		// however many events it has already handed to fn, we do not retry.
-		defer resp.Body.Close()
-		return ParseSSE(resp.Body, fn)
+		return req, nil
+	})
+	if err != nil {
+		return err
 	}
+	defer resp.Body.Close()
+
+	return ParseSSE(resp.Body, fn)
 }
 
 // decodeError reads an error response body and turns it into an *APIError. We
 // read the whole body first so a malformed JSON error still yields something
 // useful in the message.
-func decodeError(resp *http.Response) error {
+func decodeError(resp *http.Response) *APIError {
 	data, _ := io.ReadAll(resp.Body)
 
 	var payload struct {
@@ -335,10 +207,5 @@ func decodeError(resp *http.Response) error {
 	if json.Unmarshal(data, &payload) == nil && payload.Error != "" {
 		msg = payload.Error
 	}
-	return &APIError{
-		StatusCode: resp.StatusCode,
-		Message:    msg,
-		TraceID:    resp.Header.Get("X-Trace-Id"),
-		RetryAfter: resp.Header.Get("Retry-After"),
-	}
+	return &APIError{StatusCode: resp.StatusCode, Message: msg, TraceID: resp.Header.Get("X-Trace-Id")}
 }

@@ -35,6 +35,7 @@ func newGenerateJSONCmd() *cobra.Command {
 		effort       string
 		geo          string
 		nocache      bool
+		provenance   bool
 	)
 
 	cmd := &cobra.Command{
@@ -86,11 +87,17 @@ func newGenerateJSONCmd() *cobra.Command {
 				NoCache:      nocache,
 			}
 
-			out, err := rootApp.client.GenerateJSON(cmd.Context(), req)
+			out, src, err := rootApp.client.GenerateJSON(cmd.Context(), req)
 			if err != nil {
 				return classifyError(err)
 			}
-			return rootApp.renderer.PrintJSON(out)
+			if err := rootApp.renderer.PrintJSON(out); err != nil {
+				return err
+			}
+			if provenance {
+				printProvenance(rootApp.renderer, src)
+			}
+			return nil
 		},
 	}
 
@@ -103,6 +110,7 @@ func newGenerateJSONCmd() *cobra.Command {
 	_ = cmd.RegisterFlagCompletionFunc("effort", fixedCompletions("min", "standard", "max"))
 	f.StringVar(&geo, "geo", "", "geotarget country code (ISO 3166-1 alpha-2, e.g. GB)")
 	addNoCacheFlag(f, &nocache)
+	addProvenanceFlag(f, &provenance)
 	_ = cmd.RegisterFlagCompletionFunc("schema-name", completeLocalSchemaNames)
 
 	return cmd

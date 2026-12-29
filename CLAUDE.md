@@ -10,16 +10,21 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 make build       # build into ./bin/tabstack (version stamped from `git describe`)
-make install     # install into $GOPATH/bin
+make install     # install into $GOPATH/bin (make install-local for /usr/local/bin, no Go PATH needed)
 make run ARGS="extract markdown --url ..."
-make lint        # gofmt -w . then go vet ./...
+make lint        # gofmt -w . then go vet ./... then scripts/lint-copy.sh
+make lint-copy   # copy lint alone (em dashes, banned terms)
 make test        # go test ./...
+make smoke       # live API smoke test (needs a key; SKIP_AGENT=1 skips the costly calls)
+make snapshot    # goreleaser local release build, no publish
 make help        # list all targets
 ```
 
-Version is injected via `-ldflags -X .../cmd.version=$(VERSION)`; `VERSION` comes from `git describe --tags --always --dirty`, falling back to `dev`.
+Single test: `go test ./cmd -run TestResolveSchemaArg -v` (packages are `./cmd`, `./cmd/tabstack`, `./internal/...`, `./scripts`). CI runs `go test -race ./...`, so reproduce race failures with `-race`.
 
-Tests live alongside each package (`*_test.go`); GitHub Actions runs gofmt/vet/build/test on push and PRs (`.github/workflows/ci.yml`). `client.WithHTTPClient` injects a mock `*http.Client` for tests. `scripts/smoke-test.sh` (`make smoke`) exercises every command against the live API.
+Version is injected via `-ldflags -X .../cmd.version=$(VERSION)`; `VERSION` comes from `git describe --tags --always --dirty`, falling back to `dev`. Releases are goreleaser on a `v*` tag (`.goreleaser.yaml`, `.github/workflows/release.yml`).
+
+Tests live alongside each package (`*_test.go`); GitHub Actions (`.github/workflows/ci.yml`) runs gofmt/vet/build/`test -race`/copy-lint on push and PRs, copy lint last so a stray em dash cannot mask a real correctness failure. `client.WithHTTPClient` injects a mock `*http.Client` for tests; no unit test makes a live call. `scripts/smoke-test.sh` (`make smoke`) exercises every command against the live API.
 
 ## Architecture
 
@@ -35,7 +40,7 @@ Three layers, each in its own package:
 
 ### Shared app context
 
-Only `--output` and `--no-color` are root persistent flags, because only they apply to every command. The credential and endpoint flags are registered per subtree by `addProductFlags`/`addBaseURLFlag`/`addAuthHostFlag`/`addOrgFlag`/`addDebugFlag` (`cmd/root.go`), so help for `schema list` or `config show` no longer advertises `--api-key` and `--timeout`, which those commands never read. The split follows actual use: product-host commands (`agent`, `extract`, `generate`) take the credential, base URL, timeout, org, and debug flags; `mcp` takes those minus `--org` (`resolveMCPKey` does not honour an override) plus `--auth-url`; `auth` and `keys` take `--auth-url`, with `--org` on `keys` and on `auth login` only; `config` takes both URL flags because `config show` displays them; `schema` takes none. Passing a flag to a command that does not read it is now an "unknown flag" error rather than a silent no-op. `TestFlagPlacement` pins the whole matrix. `--debug` is a deliberate exception and stays on the root: cobra decides whether a flag consumes the next argument while still scanning for the subcommand, using only the flags it knows there, so a **boolean** registered per subtree makes `tabstack --debug extract markdown URL` swallow `extract` and fail with "Unknown command markdown". Valued flags survive that position by luck. `TestGlobalBooleanFlagsParseBeforeSubcommand` guards it.
+Only `--output` and `--no-color` are root persistent flags, because only they apply to every command. The credential and endpoint flags are registered per subtree by `addProductFlags`/`addBaseURLFlag`/`addAuthHostFlag`/`addOrgFlag`/`addDebugFlag` (`cmd/root.go`), so help for `schema list` or `config show` no longer advertises `--api-key` and `--timeout`, which those commands never read. The split follows actual use: product-host commands (`agent`, `extract`, `generate`) take the credential, base URL, timeout, org, and debug flags; `auth` and `keys` take `--auth-url`, with `--org` on `keys` and on `auth login` only; `config` takes both URL flags because `config show` displays them; `schema` takes none. Passing a flag to a command that does not read it is now an "unknown flag" error rather than a silent no-op. `TestFlagPlacement` pins the whole matrix. `--debug` is a deliberate exception and stays on the root: cobra decides whether a flag consumes the next argument while still scanning for the subcommand, using only the flags it knows there, so a **boolean** registered per subtree makes `tabstack --debug extract markdown URL` swallow `extract` and fail with "Unknown command markdown". Valued flags survive that position by luck. `TestGlobalBooleanFlagsParseBeforeSubcommand` guards it.
 
 `cmd/root.go` defines `app{store, cfg, key, client, renderer, orgOverride}` and stores it in the package-global `rootApp`. The root command's `PersistentPreRunE` populates it **once** before any subcommand runs, so leaf commands never re-resolve config or rebuild the client. Commands tagged with the `skipClient` annotation (all of `auth`, `keys`, and `schema`) get a config-and-renderer setup with no product client, so they work before an API key exists. `consoleClient()`/`requireSession()` build the auth-host client with the session attached.
 
@@ -59,7 +64,7 @@ All reads and writes go through `config.CredentialStore` (`Load`/`Save`/`Path`) 
 
 `ProjectConfig` is a **strict allowlist and that is the entire design**. A project file arrives by `git clone`, so anything it can set is something a repository author can set on your machine. Credentials (`api_key`, `legacy_api_key`, `session`, `orgs`) are rejected because a project file is the file people commit. **Endpoints (`base_url`, `auth_url`) are rejected because they decide where the API key is sent**: honouring them from a cloned repository would make `git clone && tabstack extract` a credential-exfiltration primitive. They remain flag- and env-only, for development. `active_org` is allowed: it is a selector for one of *your* organisations, not a secret. A denied or unknown key is exit 2 naming it, never a silent omission, because silence leaves the author believing it took effect.
 
-`applyProjectConfig` pushes settings through **pflag** rather than the bound variables, so a bad value fails with the flag's own parser message. The `Changed()` check is the crux: flags carry meaningful defaults (`--timeout 2m`, `--retries 2`, `--concurrency 4`), so without it the default would always beat the file and project config would silently never apply. Settings for flags a command does not have are skipped, so a project pinning `--concurrency` does not break `auth status`.
+`applyProjectConfig` pushes settings through **pflag** rather than the bound variables, so a bad value fails with the flag's own parser message. The `Changed()` check is the crux: flags carry meaningful defaults (`--timeout 2m`, `--max-retries 2`, `--concurrency 4`), so without it the default would always beat the file and project config would silently never apply. Settings for flags a command does not have are skipped, so a project pinning `--concurrency` does not break `auth status`.
 
 Ordering matters in `setupBase`: project config is applied **before** `newRenderer()`, because it can set `--output`. `active_org` is fed through the existing `orgOverride` path rather than mutating `cfg.ActiveOrg`, which would otherwise be written back to the user's own config on the next `Save`.
 
@@ -69,7 +74,7 @@ Messages here lead with a literal word (`project config /path/... sets ...`) rat
 
 `cmd/login.go` runs authorization code + PKCE (S256 only, `plain` is not implemented): 32-byte `crypto/rand` verifier and state, a listener on `127.0.0.1:0` (literal, never `localhost`) whose port builds the redirect URI, a one-shot handler that 404s every path but `/callback`, `subtle.ConstantTimeCompare` on state, RFC 9207 `iss` check, and a 2-minute timeout. The callback page sets `Referrer-Policy: no-referrer` and contains neither code nor state, is explicitly `Flush`ed, and the loopback server is torn down with `Shutdown` (not `Close`) so the page reaches the browser instead of a reset on the fast failure path. On success the page redirects the browser to the console's `/oauth/connected` (built from the configured auth host) via a `meta refresh` with a manual-link fallback — never a value from the callback query, so nothing leaks onward — rather than leaving it parked on the loopback URL; the failure page stays put so the error is readable. `openBrowser`/`hasDisplay` are package vars so the whole flow is testable end to end against `httptest` with no browser. `ExchangeCode` sends a `label` (the hostname) so each session is legible in `auth sessions` rather than showing up as the Go User-Agent.
 
-`console.SessionManager` owns the live session: it hands out a valid access token, refreshes when expired (**single-flight** — the server rotates the refresh token, so two concurrent refreshes would leave one holding a dead value), persists the rotation, and reads `expires_in` off every response into an absolute `ExpiresAt` (the lifetime is never hardcoded). A 401 from `/cli/*` is read for its error code: `session_expired` (an aged-out access token, or a 401 with no recognised code) refreshes **once** and retries **once**, then fails with `ErrSessionExpired`; `invalid_session` (unknown/revoked/wrong-audience token) is terminal immediately with `ErrInvalidSession` and **no** refresh, since handing the server the same identity cannot help. It never loops. Single-flight only guards *within* a process; across processes (the MCP server and the CLI share the stored session), an `invalid_grant` on refresh triggers a re-read of the store — if the persisted refresh token changed, a sibling already rotated, so the manager adopts that session (or retries once with its token) instead of forcing a needless re-login.
+`console.SessionManager` owns the live session: it hands out a valid access token, refreshes when expired (**single-flight**: the server rotates the refresh token, so two concurrent refreshes would leave one holding a dead value), persists the rotation, and reads `expires_in` off every response into an absolute `ExpiresAt` (the lifetime is never hardcoded). A 401 from `/cli/*` is read for its error code: `session_expired` (an aged-out access token, or a 401 with no recognised code) refreshes **once** and retries **once**, then fails with `ErrSessionExpired`; `invalid_session` (unknown/revoked/wrong-audience token) is terminal immediately with `ErrInvalidSession` and **no** refresh, since handing the server the same identity cannot help. It never loops. Single-flight only guards *within* a process; across processes (concurrent CLI invocations share the stored session), an `invalid_grant` on refresh triggers a re-read of the store: if the persisted refresh token changed, a sibling already rotated, so the manager adopts that session (or retries once with its token) instead of forcing a needless re-login.
 
 Org switching (`cmd/switch.go`) is a credential change, not a display setting. Selector resolution (`cmd/orgs.go`) is exact id → exact case-insensitive name → unique case-insensitive prefix, with ambiguity and unknown values listing candidates and failing rather than guessing. A single-org user is told so instead of being shown a picker. If `/cli/organizations` is unreachable and the argument matches an org already in config, the switch proceeds with a warning; an org list the server actively rejected is a hard error.
 
@@ -82,23 +87,19 @@ The client splits on transport, not endpoint:
 - **`doJSON`**: single JSON request/response. Used by `extract/json`, `extract/markdown`, `generate/json`, `automate/{id}/input`. Schema-driven endpoints (`extract/json`, `generate/json`) return `json.RawMessage` verbatim because the response shape is caller-defined by the supplied JSON schema.
 - **`doStream`**: Server-Sent Events. Used by `automate` and `research`. Deliberately imposes **no** client timeout (a hard timeout would cut the stream); cancellation flows through `context`. `--timeout` only affects non-streaming calls.
 
-`client.WithTimeout` stores the duration on the `Client` and **only `doJSON` applies it**, via `context.WithTimeout`. It must never become an `http.Client.Timeout`: that bounds reading the response body too, so it would cut every SSE stream off at the deadline (it did, until fixed). Keeping it off the `http.Client` is also what lets it compose with `WithHTTPClient`/`WithDebug` in any order. `--timeout` defaults to `defaultTimeout` (2m, `cmd/root.go`) so a wedged request cannot hang forever; `--timeout 0` disables it, which the `flagTimeout > 0` guards in `cmd/root.go` and `cmd/mcp.go` implement by simply not passing the option.
+**Rate-limit retries** (`internal/client/retry.go`): both styles go through `Client.send`, which retries a 429 always and a 503 only when it carries `Retry-After` (every endpoint is a POST and `automate` has side effects, so only responses where the server said the request was not processed qualify; other 5xx and network errors are never retried). The wait is `Retry-After` → rate-limit reset (`ParseRateLimit`) → 1s/2s/4s backoff. `WithRetry(max, maxWait)` sets the budget (`--max-retries`, default 2; `DefaultMaxRetryWait` 30s): a longer wait is not blocked on, and the final `APIError` carries `RetryAfter` (only a server-provided wait, never the local backoff) so the message ends in `(retry after Ns)`. For streams only the initial response is retried. `WithRetryNotify` feeds `cmd/debug.go`'s `retrySink`, which always (not only with `--debug`) writes a notice to stderr. `cmd/root.go`'s `productClientOpts` builds timeout/retry/debug options for every product client.
+
+`--timeout` defaults to `defaultTimeout` (2m, `cmd/root.go`) so a wedged request cannot hang forever; `--timeout 0` disables it (the `flagTimeout > 0` guard in `productClientOpts` simply omits the option). `client.WithTimeout` stores the duration on the `Client`; `send` applies it to each JSON attempt through `timedHTTP` and never to streams, because an `http.Client.Timeout` bounds reading the body and would cut an SSE stream off.
 
 `internal/client/sse.go` (`ParseSSE`) is a from-scratch SSE parser with a 4MB scanner buffer (extracted page content exceeds the default 64KB token limit).
 
-### Retries
-
-`internal/client/retry.go` holds the policy; `doJSON` and `doStream` hold the loops. Retryable statuses are 408, 409, 429, and 5xx, matching the SDKs: everything else means the request itself is wrong and replaying it cannot help. Backoff is exponential with **full jitter**, which matters because several CLI invocations in one CI job hit the same rate limit simultaneously and a fixed schedule would have them collide again. `Retry-After` beats the computed backoff (the server knows when it will be ready) but is capped at `maxRetryAfter` so a hostile or mistaken value cannot stall a build.
-
-Two invariants. The `--timeout` deadline wraps the **whole retry loop**, not each attempt, so backoff can never extend it; and `sleepFor` selects on the context, so cancellation ends the wait immediately. Requests are rebuilt per attempt because `newRequest` marshals from the body value: reusing one `*http.Request` would send an already-drained reader on the second try (`TestRetryBodyIsReplayed`).
-
-**`doStream` retries establishment only.** A non-2xx or transport failure arrives before any event, so replaying is safe and is the same transient case. Once the server answers 2xx the loop is over for good: the task is running, events may already have reached `fn`, and a partial stream cannot be replayed without duplicating what the caller has seen or dropping what it has not. The protocol offers no resume cursor. `TestStreamRetriesEstablishmentOnly` pins all three branches.
-
-`client.WithRetryNotify` takes a plain `func(RetryInfo)` so the client package keeps no `ui` dependency, mirroring `WithDebug`. `cmd/debug.go`'s `retrySink` renders it, and **returns nil under `--output json` without `--debug`**, so the client is not even asked to report and machine-facing stderr stays as quiet as before.
-
 ### Debug flag
 
-`--debug` (root, persistent) surfaces per-call diagnostics. `client.WithDebug(sink)` (`internal/client/debug.go`) wraps the http transport with a `debugTransport` that times each `RoundTrip` (request → response headers, i.e. server latency / time-to-first-byte, which is also the only meaningful timing for a long-lived stream) and reads the `x-trace-id` and `x-ratelimit-*` response headers into a `DebugInfo`. It composes over `WithHTTPClient`/`WithTimeout` and touches no bodies or credentials. `cmd/debug.go`'s `debugSink` renders each `DebugInfo` to **stderr** (never stdout, so piping and NDJSON stay clean): a compact line in pretty mode, a JSON object under `--output json`. Only product-host calls are instrumented; the `client` package stays free of any `ui` dependency (the sink is a plain `func(DebugInfo)`).
+`--debug` (root, persistent) surfaces per-call diagnostics. `client.WithDebug(sink)` (`internal/client/debug.go`) wraps the http transport with a `debugTransport` that times each `RoundTrip` (request → response headers, i.e. server latency / time-to-first-byte, which is also the only meaningful timing for a long-lived stream) and reads the `x-trace-id` header and rate-limit state into a `DebugInfo`. Rate limits come from `ParseRateLimit` (`internal/client/ratelimit.go`), which accepts the IETF structured `RateLimit`/`RateLimit-Policy` fields, the earlier `RateLimit-*` draft headers, and `X-RateLimit-*` (reset as unix seconds, or a delta when below 1e9), per field in that order, so `--debug` survives the API changing header shape. It composes over `WithHTTPClient`/`WithTimeout` and touches no bodies or credentials. `cmd/debug.go`'s `debugSink` renders each `DebugInfo` to **stderr** (never stdout, so piping and NDJSON stay clean): a compact line in pretty mode, a JSON object under `--output json`. Only product-host calls are instrumented; the `client` package stays free of any `ui` dependency (the sink is a plain `func(DebugInfo)`).
+
+### Provenance flag
+
+`extract markdown`, `extract json` and `generate json` return a `client.Source` alongside the result, read by `sourceFrom` (`internal/client/source.go`) from the `X-Tabstack-Final-Url`, `X-Tabstack-Origin-Status`, `X-Tabstack-Retrieved-At`, `X-Tabstack-Checksum`, `X-Tabstack-Cache`, `Age` and `X-Trace-Id` response headers (`doJSON` returns headers for this). `--provenance` (`-p`) prints it via `cmd/provenance.go` to **stderr**, like `--debug`, so stdout stays exactly what the API returned: an aligned block in pretty mode, one `{"provenance":{...}}` line under `--output json`. Absent or unparsable headers are omitted, never fatal.
 
 ### Schema pull (third transport)
 
@@ -138,13 +139,9 @@ Tests that call a `RunE` directly must `SetContext`: cobra only populates the co
 
 Streaming endpoints signal failure **in-band** (a `task:completed`/`complete` event with `success:false`, or an `error` event) rather than via HTTP status. `cmd/agent.go`'s `runStream` watches events to capture the final answer and failure state, then the command maps that onto an exit code. The spinner only animates in pretty mode on a real TTY (`os.Stderr`).
 
-### Local MCP server
+### Agent guide
 
-`tabstack mcp` (`cmd/mcp.go` + `internal/mcp/`) runs a local Model Context Protocol server over **stdio**, exposing the product API as tools an MCP client (Claude Desktop, an IDE) can call. Built on the official `github.com/modelcontextprotocol/go-sdk`; the server is a thin adapter, each tool builds a request and calls the existing `internal/client` (product host) or `internal/console` (auth host) method.
-
-Tools: `extract_markdown`, `extract_json`, `generate_json` (request/response); `automate`, `research` (SSE — each event is forwarded as an MCP progress notification when the client sends a progress token, and the final answer plus in-band success/failure is aggregated into the result); `schema_list`/`schema_resolve` (read-only against the local store, never the network — `schema pull` stays a CLI operation); `whoami`/`list_orgs`/`active_org` (read-only, session-backed via the console client). A tool's returned `error` becomes an MCP tool error (`isError`), never a process exit, so one bad call cannot kill the server.
-
-**stdio invariant**: stdout carries JSON-RPC frames only. `internal/mcp` must never write to stdout; all diagnostics go to stderr, and there is no interactive prompt. The command carries the `skipClient` annotation so the pre-run builds no product client and does not require a key up front. `cmd/mcp.go`'s `resolveMCPKey` resolves the product key like every other command but tolerates a missing one: with a session and an active org it mints a key non-interactively (`CreateAPIKey`) and stores it, so the next start skips that; with no key and no session it exits 2 with `auth login` guidance. Management tools use the session (auto-refresh + rotation); product tools use the resolved API key — the host/credential split is preserved. A closed stdin or a signal is a clean shutdown (`isCleanShutdown`), not a failure exit.
+`AGENTS.md` is the agent-facing reference (when to use each command, flags, output shapes, rate limits, exit codes). It is embedded in the binary by the root-level package `tabstack` (`guide.go`, since `go:embed` cannot reach outside a package's directory) and printed verbatim by `tabstack agent-guide` (`cmd/guide.go`, `skipClient`, raw Markdown in every output mode). The root command's help points agents at it. Any change to commands or flags should update `AGENTS.md` too, since it ships in the binary.
 
 ### Exit codes (scriptability)
 
@@ -175,6 +172,10 @@ The codes are documented public behaviour, so **every usage error carries code 2
 
 `redactedCommandLine` strips `--api-key`/`--key` values in both the spaced and `=` forms. This is the one place the CLI invites someone to paste their command line into a public issue, so it is the one place a secret must not survive; `TestRedactedCommandLineHidesSecrets` covers all four spellings.
 
+### Deprecation warnings
+
+`internal/client/deprecation.go`: `Client.send` passes every product response to `ParseDeprecation`, which reads `Deprecation` (RFC 9745 `@unix`, plus the older `true`/HTTP-date forms), `Sunset` (RFC 8594), and a `Link` with `rel="deprecation"`/`"sunset"`. `WithDeprecationNotify` fires at most once per method+path per `Client` (mutex-guarded, in case a `Client` is shared across goroutines). `cmd/debug.go`'s `deprecationSink` prints it to stderr, always on.
+
 ### Output modes
 
 `resolveMode` (root.go): `--output pretty|json` wins; otherwise **pretty on a TTY, JSON when piped**, so `tabstack ... | jq` works without a flag. JSON streams emit NDJSON (one line per event). The renderer never reshapes caller-defined schema results.
@@ -188,6 +189,8 @@ Redaction is not mode-dependent: `config show` and `auth status` emit previews v
 **stdout is results, stderr is progress.** `schema pull`/`rm` write their per-schema lines to stderr in both modes and keep stdout for the tally (pretty) or the summary object (JSON). `keys revoke`'s "org now has no key" advice likewise moves to stderr under `--output json`.
 
 `schema list --local` emits objects keyed by `path`, matching `schema list`, so `jq '.[].path'` works against either; it previously emitted bare strings, giving one command two shapes.
+
+Under JSON mode every stderr line a product command writes is a JSON object with one top-level key (`error`, `retry`, `deprecation`, `acting_org`, `debug`, `provenance`), documented in AGENTS.md's stderr table, which is a stability promise (AGENTS.md "Stability"). Errors get there through `fang.WithErrorHandler` in `cmd/tabstack/main.go`: when `cmd.JSONOutput()` is true it calls `cmd.PrintJSONError` (`ui.Renderer.PrintError`, which adds `status`/`retry_after_seconds` for a `client.APIError`), otherwise `fang.DefaultErrorHandler`. A new stderr line in a product command must follow the same rule.
 
 ### Input ergonomics
 
@@ -210,3 +213,23 @@ The three docs have different jobs and should not be merged: `README.md` sells a
 - Irreversible **remote** actions (`keys revoke`, `auth logout --all`, `auth sessions --revoke`) go through `confirmDestructive` and take `--yes`. Declining exits 0, matching `schema pull`'s `[q]uit`; a non-TTY without `--yes` is exit 2 naming the flag, never a silent proceed or a hang. `--force` keeps its separate meaning: overwrite a **local** file (`schema pull`).
 - Validate caller input locally where the server has known limits (e.g. `maxInstructionsLen = 20000` in `cmd/generate.go`). `cmd/helpers.go` holds the shared checks: `validEffort`, `validGeo` (alpha-2 only), `validURL` (http/https + host), and `validFetchFlags` which bundles effort and geo for the fetch-based commands.
 - Positional arity uses `exactArgsNamed("<url>")`, not `cobra.ExactArgs`, so the error names the argument instead of saying "accepts 1 arg(s), received 0".
+
+### Copy lint (voice rules, enforced in CI)
+
+`scripts/lint-copy.sh` fails the build on two mechanical voice rules, so new help text, error strings, and docs must respect them:
+
+- **No em dash (U+2014) or horizontal bar (U+2015)** in `*README.md`, `*AGENTS.md`, or any `*.go` file (help and error copy). Use a comma, a colon, or two sentences. The **en dash (U+2013) is allowed**: it is the right character for the numeric ranges the docs already use (`~1–5s`, `1–100`). `CLAUDE.md` is deliberately exempt from this rule: it is machine-facing and uses em dashes on purpose.
+- **No scraper-family term** (`scrape`/`scraper`/`scraping`) in any `*.md` (this file included) or `*.go`. <!-- lint-copy: allow --> The product does structured extraction and browser automation; prefer "extract"/"automate".
+
+`openapi.yaml` is out of scope for both rules: it is an export of the server's spec (its prose cites server-side source files), so local edits would be lost on the next re-export.
+
+Escape hatch: append `lint-copy: allow` inside a comment that is real for that file type, `//` for Go and `<!-- -->` for Markdown. A `//` inside a URL does not count, and a Markdown comment does not exempt a Go line (or the reverse). The match is textual, so a `//` inside a Go string or a full HTML comment inside a code span still counts; review any line that carries the marker.
+
+The lint scans untracked-but-not-ignored files as well as tracked ones, so a brand new file fails locally instead of after `git add` in CI. It runs through `git grep`, which exits 1 for "no match" and >1 for a git-level error, so the script **fails closed**: a broken checkout exits 2 rather than reporting clean. A *per-file* failure (an unreadable path) is only reported on stderr and still exits 1, so any git grep stderr is exit 2 as well: a file the scan could not read must never count as clean. `--no-color`/`--no-column` neutralise output-shaping git config, since a contributor's `grep.column` would shift the record fields and break the escape hatch. `scripts/lint_copy_test.go` covers the scope, escape-hatch, and fail-closed behaviour under `go test ./...`.
+
+### Docs that must track the code
+
+- **`README.md`**: user-facing command reference.
+- **`AGENTS.md`**: how an LLM agent should drive the CLI (flags, output shapes, exit codes, gotchas). It predates OAuth login, `--org`, `--debug`, and `schema`, so it still describes `auth login` as a key prompt: treat it as needing an update whenever those surfaces change, not as ground truth.
+- **`openapi.yaml`**: the API spec the hand-written client mirrors, exported from the server. Check it before adding a request type; do not hand-edit its copy.
+- **`CONTRIBUTING.md`** points contributors at this file for architecture.

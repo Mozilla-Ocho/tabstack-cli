@@ -376,3 +376,11 @@ func TestPrintMarkdownJSONEnvelopeUnchanged(t *testing.T) {
 		}
 	}
 }
+
+func TestPrintErrorJSONOmitsAPIFieldsForOtherErrors(t *testing.T) {
+	r, _, errBuf := newTestRenderer(ModeJSON)
+	r.PrintError(errStr("boom"))
+	if got := strings.TrimSpace(errBuf.String()); got != `{"error":"boom"}` {
+		t.Errorf("got %s", got)
+	}
+}

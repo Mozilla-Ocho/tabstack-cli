@@ -1,6 +1,6 @@
 # tabstack
 
-> Every web interaction your agent or stack needs: browser automation, web research, and structured extraction from any URL.
+> Give your model the web without giving up your privacy.
 
 [![CI](https://github.com/Mozilla-Ocho/tabstack-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/Mozilla-Ocho/tabstack-cli/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/Mozilla-Ocho/tabstack-cli.svg)](https://pkg.go.dev/github.com/Mozilla-Ocho/tabstack-cli)
@@ -8,11 +8,11 @@
 [![Release](https://img.shields.io/github/v/release/Mozilla-Ocho/tabstack-cli?include_prereleases&sort=semver)](https://github.com/Mozilla-Ocho/tabstack-cli/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-`tabstack` is a single-binary CLI client for the [Tabstack AI API](https://tabstack.ai):
-every web interaction your agent or stack needs, from the terminal or a script.
-It turns any URL into clean Markdown or schema-shaped JSON, runs natural-language
-browser automation, and answers research questions with cited sources, all with
-output that's pretty in a terminal and pipeable into `jq`.
+`tabstack` is a single-binary CLI client for the [Tabstack AI API](https://tabstack.ai),
+from the terminal or a script. It answers research questions with cited sources,
+turns any URL into clean Markdown or schema-shaped JSON, and runs natural-language
+browser automation, all with output that's pretty in a terminal and pipeable into
+`jq`. Never trained on. Private by default. Built by Mozilla.
 
 **Docs:** <https://docs.tabstack.ai> · **Command reference:** [`docs/`](docs/README.md) · **Issues:** [report a bug](https://github.com/Mozilla-Ocho/tabstack-cli/issues/new)
 
@@ -48,10 +48,10 @@ This domain is for use in illustrative examples in documents...
 
 ## Features
 
+- **Research**: search the web, synthesise an answer, and print it with numbered, cited sources.
 - **Extract**: convert any page to clean Markdown, or pull structured data shaped by your own JSON schema.
 - **Generate**: fetch a page and transform it with AI into the JSON shape you describe.
 - **Automate**: run natural-language browser tasks server-side, streaming progress as they go.
-- **Research**: search the web, synthesise an answer, and print it with numbered, cited sources.
 - **Scriptable**: pretty output on a TTY, JSON when piped; meaningful exit codes for branching in scripts.
 - **No dependencies to run**: a single static Go binary; pre-built for macOS, Linux, and Windows.
 
@@ -238,7 +238,7 @@ A repository can pin the settings everyone working in it should share, in a
 active_org  = "acme"       # which of *your* organisations this repo works against
 storage     = "./schemas"  # relative to this file, not your shell
 concurrency = 8
-retries     = 5
+max_retries = 5
 effort      = "max"
 ```
 
@@ -261,7 +261,7 @@ key is an error too, so a typo does not fail quietly.
 
 | | |
 |---|---|
-| Allowed | `active_org`, `storage`, `output`, `effort`, `geo`, `timeout`, `max_duration`, `concurrency`, `retries` |
+| Allowed | `active_org`, `storage`, `output`, `effort`, `geo`, `timeout`, `max_duration`, `concurrency`, `max_retries` |
 | Rejected | `api_key`, `legacy_api_key`, `session`, `orgs`, `base_url`, `auth_url` |
 
 `tabstack config show` reports the file it found and what it contributed. For a
@@ -314,7 +314,7 @@ it cannot leave you with nothing that works. `--force` overrides that.
 | `tabstack config show` | Show stored config for every org, secrets redacted |
 | `tabstack config path` | Print the config file path |
 | `tabstack config drop-legacy-key` | Remove a pre-organisation API key once an org key is in place |
-| `tabstack mcp` | Run a local MCP server exposing Tabstack tools over stdio |
+| `tabstack agent-guide` | Print the guide for driving tabstack from an AI agent |
 
 Run `tabstack <command> --help` for the full flag list on any command.
 
@@ -372,7 +372,7 @@ tabstack agent automate "Find the pricing for the Pro plan" --url https://exampl
 tabstack agent research "What are the latest developments in quantum computing?" --mode balanced
 
 # Let an automation pause to ask you for input mid-run
-tabstack agent automate "Log in and download the latest invoice" --url https://example.com --interactive
+tabstack agent automate "Search for octopus and ask me which article to open" --url https://www.wikipedia.org --interactive
 
 # Respond to a paused automation that asked for input (provide field values)
 tabstack agent input <request-id> --data '{"fields":[{"ref":"field1","value":"yes"}]}'
@@ -444,48 +444,6 @@ and re-pulling later never silently discards your edits. Use `--force` to
 overwrite without prompting. In a non-interactive shell a conflict fails (exit 2)
 unless `--force` is given.
 
-### MCP server
-
-`tabstack mcp` runs a local [Model Context Protocol](https://modelcontextprotocol.io)
-server over stdio, so an MCP client (Claude Desktop, an IDE, another agent) can
-call Tabstack as tools: `extract_markdown`, `extract_json`, `generate_json`,
-`automate`, `research`, `schema_list` / `schema_resolve`, and read-only account
-context (`whoami`, `list_orgs`, `active_org`).
-
-Sign in first (`tabstack auth login`) or set `TABSTACK_API_KEY`. Product calls
-use your org-scoped API key; if you are signed in but have no key stored, one is
-created for the active organisation on first start.
-
-#### Add to Claude Desktop
-
-1. Open **Settings → Developer → Edit Config** (this opens `claude_desktop_config.json`), or edit it directly:
-   - macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
-   - Windows: `%APPDATA%\Claude\claude_desktop_config.json`
-2. Add a `tabstack` entry under `mcpServers`:
-
-   ```json
-   {
-     "mcpServers": {
-       "tabstack": {
-         "command": "tabstack",
-         "args": ["mcp"]
-       }
-     }
-   }
-   ```
-
-3. Restart Claude Desktop. The Tabstack tools appear in the tools menu (🔌).
-
-If Claude Desktop reports it can't find the command, use the absolute path to
-the binary instead, since its `PATH` differs from your shell's. Find it with
-`which tabstack` and set `"command"` to that (the install script puts it at
-`/usr/local/bin/tabstack`).
-To pin an API key for a non-interactive setup, add
-`"env": { "TABSTACK_API_KEY": "…" }` to the entry.
-
-stdout carries the JSON-RPC protocol; logs go to stderr. Closing the connection
-(or Ctrl-C) shuts the server down cleanly.
-
 ## Common options
 
 **Input values**: `--schema`, `--instructions`, and `--data` each accept a
@@ -509,7 +467,7 @@ echo '{"type":"object"}' | tabstack extract json https://example.com --schema -
 **`--no-cache`**: bypass the cache and fetch fresh. The older spelling
 `--nocache` still works as a hidden alias, so existing scripts keep running.
 
-**Global flags** (valid on every command):
+**Common flags** (each is accepted only by the commands that use it):
 
 | Flag | Description |
 |------|-------------|
@@ -519,8 +477,8 @@ echo '{"type":"object"}' | tabstack extract json https://example.com --schema -
 | `--auth-url <url>` | Auth and management host URL |
 | `-o, --output pretty\|json` | Force an output mode (default: auto-detect) |
 | `--no-color` | Disable coloured output (or set `NO_COLOR`) |
-| `--timeout <dur>` | Request timeout for non-streaming calls (default `2m`); `0` disables |
-| `--retries <n>` | Retry transient failures this many times (default `2`); `0` disables |
+| `--timeout <dur>` | Timeout per request attempt for non-streaming calls (default `2m`; `0` disables); retries each get their own |
+| `--max-retries <n>` | Retries for a `429`, or a `503` with `Retry-After` (default `2`); `0` disables |
 | `--max-duration <dur>` | Bound a whole stream (`agent automate`, `agent research`); unset by default |
 | `--concurrency <n>` | URLs to fetch at once in a batch (default `4`) |
 | `--output-dir <dir>` | Write one file per URL instead of stdout |
@@ -581,9 +539,8 @@ is given.
 `--raw` with more than one URL would run the documents together on stdout, so it
 is refused with exit `2` unless `--output-dir` is set.
 
-**Concurrency** defaults to 4, tunable with `--concurrency`. Retries apply per
-URL, and the jittered backoff is what keeps parallel workers from retrying in
-lockstep after a shared rate limit.
+**Concurrency** defaults to 4, tunable with `--concurrency`. Rate-limit retries
+apply per URL, each waiting for the time the server asks for.
 
 **Exit codes.** `0` only when every URL succeeded, otherwise `3`, with
 successful results still written and a per-URL summary on stderr. A local
@@ -626,43 +583,11 @@ burn the entire job timeout.
 
 | Flag | Applies to | Bounds |
 |---|---|---|
-| `--timeout` | `extract`, `generate`, `agent input` | one non-streaming request, default `2m` |
+| `--timeout` | `extract`, `generate`, `agent input` | each non-streaming request attempt, default `2m` |
 | `--max-duration` | `agent automate`, `agent research` | the whole stream, unset by default |
 
 A hard `--timeout` on a stream would cut it off mid-flight, which is why it has
 never applied there.
-
-### Retries
-
-Transient failures are retried automatically, twice by default, matching the
-Tabstack SDKs. Without this the CLI was the least reliable way to call the API
-despite being the one aimed at CI: a 429 the Python client absorbs silently
-would fail a build.
-
-Only failures that repeating can fix are retried: **408, 409, 429, and 5xx**. A
-`400` or `404` means the request itself is wrong, so it fails immediately rather
-than multiplying the cost of a mistake.
-
-Backoff is exponential with full jitter, so several CLI invocations in the same
-CI job do not retry in lockstep and collide again. A `Retry-After` header wins
-over the computed backoff, capped so a mistaken `Retry-After: 86400` cannot
-stall a build. Retries share the `--timeout` deadline and the process context,
-so they can never extend either, and Ctrl-C ends them at once.
-
-```bash
-tabstack extract markdown "$url" --retries 5   # flaky network
-tabstack extract markdown "$url" --retries 0   # fail fast, one attempt
-```
-
-Each retry prints a line to stderr so a slow command is explicable rather than
-looking hung. Under `--output json` that line is suppressed unless `--debug` is
-also set, keeping machine-facing stderr quiet.
-
-**Streaming commands are different.** `automate` and `research` retry only while
-*establishing* the stream: a non-2xx or a connection failure arrives before any
-event, so replaying it is safe. Once the server answers, the task is running and
-the stream is never replayed, because there is no way to do so without either
-repeating events you have already seen or dropping ones you have not.
 
 **`--debug`**: for each API call, print a line to **stderr** (so it never
 touches piped stdout) with the HTTP status, elapsed time to first byte, the
@@ -673,6 +598,16 @@ budget. In `--output json` mode the line is a JSON object instead.
 $ tabstack extract markdown https://example.com --debug
 debug POST 200 359ms  trace=e1923436412e811be9fe229131cb0694  ratelimit=999/1000 (resets in 20s)
 ```
+
+**Rate limits**: a `429 Too Many Requests` (or a `503` with `Retry-After`) is
+retried automatically after the wait the server asks for, up to `--max-retries`
+times, with a notice on stderr for each retry. Waits longer than 30s are not
+blocked on: the command exits `3` and the error ends in `(retry after Ns)`.
+Streams are only retried before the first event.
+
+**Deprecations**: if the API marks an endpoint deprecated or schedules its
+removal (the `Deprecation` and `Sunset` headers), the CLI prints a one-time
+warning to stderr with the date and a link. The call itself still succeeds.
 
 ## Shell completion
 
@@ -747,7 +682,12 @@ response envelope**, not the Markdown. `.content` is the Markdown; `.url` and
 
 Force a mode with `-o/--output pretty|json`, or disable colour with `--no-color`
 (or the `NO_COLOR` env var). Streaming commands (`automate`, `research`) emit one
-NDJSON line per event in JSON mode.
+NDJSON line per event in JSON mode. In JSON mode errors and other diagnostics
+on stderr are JSON objects too (`{"error": "..."}`), so both streams parse.
+
+The command names, flags, exit codes, and JSON shapes the CLI produces are
+stable within a major version; see [AGENTS.md](AGENTS.md#stability) for exactly
+what is covered.
 
 ### Getting Markdown into a file
 
@@ -822,22 +762,30 @@ from a network failure from an API rejection:
 
 ```bash
 tabstack extract markdown "$url" --raw > out.md
-rc=$?
-if [ "$rc" -ne 0 ]; then
-  case "$rc" in
-    2) echo "check your arguments" ;;
-    3) echo "the API rejected the request" ;;
-    *) echo "network or runtime error" ;;
-  esac
-fi
+case $? in
+  0) ;;
+  2) echo "check your arguments" ;;
+  3) echo "the API rejected the request" ;;
+  *) echo "network or runtime error" ;;
+esac
 ```
+
+(Capture the status directly: inside `if ! cmd; then`, `$?` is the negated
+result and always `0`.)
 
 ## Using tabstack with AI agents
 
 `tabstack` is designed to be driven by LLM agents as well as humans. If you're
 wiring it into an agent (Claude Code, a custom harness, etc.), point the agent at
-[AGENTS.md](AGENTS.md). It documents every command, flag, and exit code in a
-form tuned for machine consumption.
+[AGENTS.md](AGENTS.md). It covers when to use each command, and documents every
+flag, output shape, and exit code in a form tuned for machine consumption.
+
+The same guide is embedded in the binary, so an agent with only `tabstack` on
+its `PATH` can read the version that matches what is installed:
+
+```bash
+tabstack agent-guide
+```
 
 ## Uninstalling
 
@@ -911,6 +859,17 @@ make help         # list all targets
 
 See [CLAUDE.md](CLAUDE.md) for an architecture overview; the API surface is
 described in [openapi.yaml](openapi.yaml).
+
+## Feedback
+
+For bugs and feature requests in the CLI itself, use this repo's
+[issue templates](https://github.com/Mozilla-Ocho/tabstack-cli/issues/new/choose).
+Report Tabstack API, SDK, and docs problems or ideas in
+[tabstack-feedback](https://github.com/Mozilla-Ocho/tabstack-feedback/issues/new/choose).
+Include the CLI version (`tabstack --version`) and, when relevant, the trace id
+that `--debug` prints (shown as `trace=`, or `trace_id` in JSON output, which is the default when
+output is piped) when the response carries one. Never paste API keys or personal data into an
+issue.
 
 ## Contributing
 

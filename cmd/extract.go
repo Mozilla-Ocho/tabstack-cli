@@ -35,6 +35,7 @@ func newExtractMarkdownCmd() *cobra.Command {
 		outputDir   string
 		batch       bool
 		force       bool
+		provenance  bool
 	)
 
 	cmd := &cobra.Command{
@@ -65,6 +66,9 @@ func newExtractMarkdownCmd() *cobra.Command {
 			if err := checkRawBatch(raw, len(urls), outputDir); err != nil {
 				return err
 			}
+			if err := checkProvenanceBatch(provenance, len(urls), batch, outputDir); err != nil {
+				return err
+			}
 
 			build := func(target string) client.ExtractMarkdownRequest {
 				return client.ExtractMarkdownRequest{
@@ -79,18 +83,26 @@ func newExtractMarkdownCmd() *cobra.Command {
 			// One URL and no batch flags: the original single-result output,
 			// unchanged, so existing scripts parsing it keep working.
 			if len(urls) == 1 && !batch && outputDir == "" {
-				resp, err := rootApp.client.ExtractMarkdown(cmd.Context(), build(urls[0]))
+				resp, src, err := rootApp.client.ExtractMarkdown(cmd.Context(), build(urls[0]))
 				if err != nil {
 					return classifyError(err)
 				}
 				if raw {
-					return rootApp.renderer.PrintRaw(resp.Content)
+					err = rootApp.renderer.PrintRaw(resp.Content)
+				} else {
+					err = rootApp.renderer.PrintMarkdown(resp)
 				}
-				return rootApp.renderer.PrintMarkdown(resp)
+				if err != nil {
+					return err
+				}
+				if provenance {
+					printProvenance(rootApp.renderer, src)
+				}
+				return nil
 			}
 
 			fetch := func(ctx context.Context, target string) (json.RawMessage, []byte, error) {
-				resp, err := rootApp.client.ExtractMarkdown(ctx, build(target))
+				resp, _, err := rootApp.client.ExtractMarkdown(ctx, build(target))
 				if err != nil {
 					return nil, nil, err
 				}
@@ -120,6 +132,7 @@ func newExtractMarkdownCmd() *cobra.Command {
 	f.BoolVar(&raw, "raw", false, "print only the Markdown body, no header or JSON envelope (for redirecting to a file)")
 	addNoCacheFlag(f, &nocache)
 	addBatchFlags(f, &concurrency, &outputDir, &batch, &force)
+	addProvenanceFlag(f, &provenance)
 
 	return cmd
 }
@@ -136,6 +149,7 @@ func newExtractJSONCmd() *cobra.Command {
 		outputDir   string
 		batch       bool
 		force       bool
+		provenance  bool
 	)
 
 	cmd := &cobra.Command{
@@ -186,15 +200,21 @@ func newExtractJSONCmd() *cobra.Command {
 			}
 
 			if len(urls) == 1 && !batch && outputDir == "" {
-				out, err := rootApp.client.ExtractJSON(cmd.Context(), build(urls[0]))
+				out, src, err := rootApp.client.ExtractJSON(cmd.Context(), build(urls[0]))
 				if err != nil {
 					return classifyError(err)
 				}
-				return rootApp.renderer.PrintJSON(out)
+				if err := rootApp.renderer.PrintJSON(out); err != nil {
+					return err
+				}
+				if provenance {
+					printProvenance(rootApp.renderer, src)
+				}
+				return nil
 			}
 
 			fetch := func(ctx context.Context, target string) (json.RawMessage, []byte, error) {
-				out, err := rootApp.client.ExtractJSON(ctx, build(target))
+				out, _, err := rootApp.client.ExtractJSON(ctx, build(target))
 				if err != nil {
 					return nil, nil, err
 				}
@@ -221,6 +241,7 @@ func newExtractJSONCmd() *cobra.Command {
 	f.StringVar(&geo, "geo", "", "geotarget country code (ISO 3166-1 alpha-2, e.g. GB)")
 	addNoCacheFlag(f, &nocache)
 	addBatchFlags(f, &concurrency, &outputDir, &batch, &force)
+	addProvenanceFlag(f, &provenance)
 	_ = cmd.RegisterFlagCompletionFunc("schema-name", completeLocalSchemaNames)
 
 	return cmd

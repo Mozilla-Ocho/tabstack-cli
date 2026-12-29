@@ -1,8 +1,10 @@
 package cmd
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"time"
 
@@ -72,10 +74,13 @@ func NewRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "tabstack",
 		Short: "Command-line client for the Tabstack AI API",
-		Long: "tabstack is a CLI for the Tabstack AI API: browser automation, web\n" +
-			"research, and structured extraction and generation from any URL.\n" +
+		Long: "tabstack is a CLI for the Tabstack AI API: web research with cited\n" +
+			"sources, structured extraction and generation from any URL, and browser\n" +
+			"automation.\n" +
 			"\n" +
-			"New here? Run `tabstack auth login` first.\n" +
+			"New here? Run `tabstack auth login` first. AI agents: run\n" +
+			"`tabstack agent-guide` for when to use each command, output shapes, and\n" +
+			"exit codes.\n" +
 			"\n" +
 			"CREDENTIALS\n" +
 			"  Two, never interchangeable. A session (`auth login`) is user scoped and\n" +
@@ -144,7 +149,7 @@ func NewRootCmd() *cobra.Command {
 	_ = root.RegisterFlagCompletionFunc("output", fixedCompletions("pretty", "json"))
 
 	agent, extract, generate := newAgentCmd(), newExtractCmd(), newGenerateCmd()
-	auth, keys, cfgCmd, mcp := newAuthCmd(), newKeysCmd(), newConfigCmd(), newMCPCmd()
+	auth, keys, cfgCmd := newAuthCmd(), newKeysCmd(), newConfigCmd()
 
 	// Product-host commands: they build a client, so they need a credential, a
 	// base URL, a timeout, and can be traced. --org selects which stored key
@@ -166,15 +171,9 @@ func NewRootCmd() *cobra.Command {
 	addBaseURLFlag(cfgCmd)
 	addAuthHostFlag(cfgCmd)
 
-	// mcp straddles both hosts: product tools use the API key, management
-	// tools use the session. It resolves the key without an --org override
-	// (see resolveMCPKey), so it does not take that flag.
-	addProductFlags(mcp)
-	addAuthHostFlag(mcp)
-
 	// schema is deliberately absent: it talks only to raw.githubusercontent.com
 	// and the local store, so none of these apply to it.
-	root.AddCommand(agent, extract, generate, newSchemaCmd(), auth, keys, cfgCmd, mcp)
+	root.AddCommand(agent, extract, generate, newSchemaCmd(), auth, keys, cfgCmd, newAgentGuideCmd())
 
 	// Exit codes are documented public behaviour, so every usage error has to
 	// carry code 2 on the error itself rather than being recognised from its
@@ -203,8 +202,8 @@ func addProductFlags(cmd *cobra.Command) {
 	// paste a key into a CI script is looking at --help, not the docs.
 	pf.StringVar(&flagAPIKey, "api-key", "", "key for the product API; overrides env and stored keys. Visible in shell history and ps, so prefer TABSTACK_API_KEY in CI")
 	pf.StringVar(&flagAPIKey, "key", "", "alias for --api-key")
-	pf.DurationVar(&flagTimeout, "timeout", defaultTimeout, "request timeout for non-streaming calls; 0 disables (e.g. 30s)")
-	pf.IntVar(&flagRetries, "retries", client.DefaultRetries, "retry transient failures (408, 409, 429, 5xx) this many times; 0 disables")
+	pf.DurationVar(&flagTimeout, "timeout", defaultTimeout, "timeout per request attempt for non-streaming calls; retries each get their own; 0 disables (e.g. 30s)")
+	pf.IntVar(&flagRetries, "max-retries", client.DefaultMaxRetries, "retries for a rate-limited call (429, or 503 with Retry-After), honouring the server's wait; 0 disables")
 	// --key is the documented short form in the credential precedence; keep the
 	// help output to one entry rather than two that mean the same thing.
 	_ = pf.MarkHidden("key")
@@ -245,6 +244,22 @@ func resolveMode() (ui.OutputMode, error) {
 	default:
 		return "", fmt.Errorf("invalid output format %q: must be one of: pretty, json", flagOutput)
 	}
+}
+
+// JSONOutput reports whether this invocation resolved to JSON output. main uses
+// it to print a failed command's error as a JSON object on stderr instead of
+// fang's styled block, so agents get the documented {"error": ...} shape. It
+// only reads the --output value (an invalid value counts as not JSON), so it is
+// safe after any failure; after a flag-parsing error it sees -o only if pflag
+// reached it before the failing flag, else it falls back to TTY detection.
+func JSONOutput() bool {
+	mode, err := resolveMode()
+	return err == nil && mode == ui.ModeJSON
+}
+
+// PrintJSONError writes err to w as the JSON error object.
+func PrintJSONError(w io.Writer, err error) {
+	ui.Renderer{Err: w, Mode: ui.ModeJSON}.PrintError(err)
 }
 
 // newRenderer constructs the renderer from the resolved flags.
@@ -296,29 +311,46 @@ func setupApp(cmd *cobra.Command) error {
 	}
 	base.key = res
 
-	var opts []client.Option
-	if flagTimeout > 0 {
-		opts = append(opts, client.WithTimeout(flagTimeout))
-	}
-	opts = append(opts, client.WithRetries(flagRetries))
-	if sink := retrySink(base.renderer, flagDebug); sink != nil {
-		opts = append(opts, client.WithRetryNotify(sink))
-	}
-	if flagDebug {
-		opts = append(opts, client.WithDebug(debugSink(base.renderer, nil)))
-	}
-	base.client = client.New(res.APIKey, base.cfg.ResolveBaseURL(flagBaseURL), opts...)
+	base.client = client.New(res.APIKey, base.cfg.ResolveBaseURL(flagBaseURL), productClientOpts(base.renderer)...)
 
 	// When --org is in play, say which organisation we are acting as. It goes to
 	// stderr so it shows up in logs and terminals without contaminating piped
 	// stdout.
 	if base.orgOverride != "" {
-		fmt.Fprintf(base.renderer.Err, "acting as organisation %s (%s), from %s\n",
-			base.cfg.OrgName(base.orgOverride), base.orgOverride, orgSource)
+		printActingOrg(base.renderer, base.orgOverride, base.cfg.OrgName(base.orgOverride))
 	}
 
 	rootApp = base
 	return nil
+}
+
+// printActingOrg notes the --org override on stderr: a line in pretty mode, a
+// JSON object in JSON mode, so every stderr line under JSON output parses.
+func printActingOrg(r ui.Renderer, id, name string) {
+	if r.Mode == ui.ModeJSON {
+		line, _ := json.Marshal(map[string]map[string]string{"acting_org": {"id": id, "name": name}})
+		fmt.Fprintln(r.Err, string(line))
+		return
+	}
+	fmt.Fprintf(r.Err, "acting as organisation %s (%s)\n", name, id)
+}
+
+// productClientOpts turns the persistent flags into product client options. It
+// is shared by every command that builds a product client, so
+// timeout, retry, deprecation warnings, and debug behave the same everywhere.
+func productClientOpts(r ui.Renderer) []client.Option {
+	opts := []client.Option{
+		client.WithRetry(flagRetries, client.DefaultMaxRetryWait),
+		client.WithRetryNotify(retrySink(r)),
+		client.WithDeprecationNotify(deprecationSink(r)),
+	}
+	if flagTimeout > 0 {
+		opts = append(opts, client.WithTimeout(flagTimeout))
+	}
+	if flagDebug {
+		opts = append(opts, client.WithDebug(debugSink(r, nil)))
+	}
+	return opts
 }
 
 // setupRendererOnly builds the renderer and loads config for commands that do

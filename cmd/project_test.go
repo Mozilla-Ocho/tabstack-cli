@@ -26,7 +26,7 @@ func testCmd() *cobra.Command {
 	f.Duration("timeout", 2*time.Minute, "")
 	f.Duration("max-duration", 0, "")
 	f.Int("concurrency", 4, "")
-	f.Int("retries", 2, "")
+	f.Int("max-retries", 2, "")
 	return c
 }
 
@@ -44,7 +44,7 @@ func TestApplyProjectConfigFillsUnsetFlags(t *testing.T) {
 		Timeout:     "45s",
 		MaxDuration: "10m",
 		Concurrency: intPtr(8),
-		Retries:     intPtr(0),
+		MaxRetries:  intPtr(0),
 	}
 	if err := applyProjectConfig(c, pc); err != nil {
 		t.Fatal(err)
@@ -58,7 +58,7 @@ func TestApplyProjectConfigFillsUnsetFlags(t *testing.T) {
 		"timeout":      "45s",
 		"max-duration": "10m0s", // pflag canonicalises the duration
 		"concurrency":  "8",
-		"retries":      "0", // an explicit zero must land, not be read as unset
+		"max-retries":  "0", // an explicit zero must land, not be read as unset
 	}
 	for name, exp := range want {
 		if got := c.Flags().Lookup(name).Value.String(); got != exp {
@@ -72,7 +72,7 @@ func TestApplyProjectConfigFillsUnsetFlags(t *testing.T) {
 func TestApplyProjectConfigNeverBeatsAnExplicitFlag(t *testing.T) {
 	c := testCmd()
 	if err := c.Flags().Parse([]string{
-		"--effort", "min", "--concurrency", "1", "--timeout", "5s", "--retries", "7",
+		"--effort", "min", "--concurrency", "1", "--timeout", "5s", "--max-retries", "7",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -82,13 +82,13 @@ func TestApplyProjectConfigNeverBeatsAnExplicitFlag(t *testing.T) {
 		Effort:      "max",
 		Timeout:     "45s",
 		Concurrency: intPtr(8),
-		Retries:     intPtr(0),
+		MaxRetries:  intPtr(0),
 	}
 	if err := applyProjectConfig(c, pc); err != nil {
 		t.Fatal(err)
 	}
 
-	want := map[string]string{"effort": "min", "concurrency": "1", "timeout": "5s", "retries": "7"}
+	want := map[string]string{"effort": "min", "concurrency": "1", "timeout": "5s", "max-retries": "7"}
 	for name, exp := range want {
 		if got := c.Flags().Lookup(name).Value.String(); got != exp {
 			t.Errorf("--%s = %q, want the explicit %q to win", name, got, exp)

@@ -38,7 +38,7 @@ func loadProjectConfig() (*config.ProjectConfig, error) {
 // the project file fails with the same message it would from the command line.
 //
 // The Changed() check is the crux. Flags now carry meaningful defaults
-// (--timeout 2m, --retries 2, --concurrency 4), so without it the default
+// (--timeout 2m, --max-retries 2, --concurrency 4), so without it the default
 // would always win and project config would never apply to anything.
 func applyProjectConfig(cmd *cobra.Command, pc *config.ProjectConfig) error {
 	if pc == nil {
@@ -62,11 +62,11 @@ func applyProjectConfig(cmd *cobra.Command, pc *config.ProjectConfig) error {
 			value string
 		}{"concurrency", strconv.Itoa(*pc.Concurrency)})
 	}
-	if pc.Retries != nil {
+	if pc.MaxRetries != nil {
 		settings = append(settings, struct {
 			flag  string
 			value string
-		}{"retries", strconv.Itoa(*pc.Retries)})
+		}{"max-retries", strconv.Itoa(*pc.MaxRetries)})
 	}
 
 	for _, s := range settings {

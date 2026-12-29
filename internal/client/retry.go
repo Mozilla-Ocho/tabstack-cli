@@ -2,118 +2,115 @@ package client
 
 import (
 	"context"
-	"math/rand/v2"
+	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// DefaultRetries matches what the Tabstack SDKs do: two retries, so a transient
-// 429 or 503 that the Python client absorbs silently does not kill a CI job.
-// Without this the CLI was the least reliable way to call the API despite being
-// the one aimed at CI.
-const DefaultRetries = 2
-
+// Retry defaults. A rate-limited call is retried a couple of times, but only
+// when the server's requested wait is short enough that blocking a script on it
+// is reasonable; anything longer fails straight away with the wait in the error
+// so the caller can schedule its own retry.
 const (
-	// retryBaseDelay is the first backoff step; subsequent ones double it.
-	retryBaseDelay = 500 * time.Millisecond
+	DefaultMaxRetries   = 2
+	DefaultMaxRetryWait = 30 * time.Second
 
-	// maxRetryDelay caps one computed backoff.
-	maxRetryDelay = 8 * time.Second
-
-	// maxRetryAfter caps a server-supplied Retry-After. The header is honoured
-	// in preference to the computed backoff, so without a ceiling a hostile or
-	// mistaken "Retry-After: 86400" would hang a build until the deadline.
-	maxRetryAfter = 30 * time.Second
+	// fallbackBackoff is the base wait when a 429 carries no Retry-After or
+	// rate-limit reset: 1s, then 2s, then 4s.
+	fallbackBackoff = time.Second
 )
 
-// RetryInfo describes one retried attempt. It is handed to the WithRetryNotify
-// sink so the command layer can explain a slow run, and deliberately carries no
-// ui dependency: the client package stays free of rendering concerns.
+// RetryInfo describes one retry the client is about to make, so the command
+// layer can tell the user why the call is pausing.
 type RetryInfo struct {
-	Method     string
-	URL        string
-	Attempt    int           // 1-based index of the attempt that just failed
-	Remaining  int           // retries left after this one
-	StatusCode int           // 0 when the failure was a transport error
-	Err        string        // transport error text, empty for an HTTP status
-	Wait       time.Duration // how long we are about to sleep
-	TraceID    string
+	Attempt    int           // 1-based retry number
+	MaxRetries int           // retry budget for this call
+	Status     int           // the status that triggered the retry
+	Wait       time.Duration // how long the client will sleep before retrying
 }
 
-// retryableStatus reports whether a status is worth trying again. The set
-// matches the SDKs: request timeout, conflict, rate limit, and any server
-// error. Everything else, notably 400 and 404, means the request itself is
-// wrong and repeating it verbatim cannot help.
-func retryableStatus(code int) bool {
-	switch code {
-	case http.StatusRequestTimeout, // 408
-		http.StatusConflict,        // 409
-		http.StatusTooManyRequests: // 429
-		return true
+// retryPolicy holds the retry settings for a Client. The zero value disables
+// retries; New installs the defaults.
+type retryPolicy struct {
+	maxRetries int
+	maxWait    time.Duration
+	notify     func(RetryInfo)
+	sleep      func(context.Context, time.Duration) error
+	now        func() time.Time
+}
+
+// WithRetry sets how many times a rate-limited request is retried and the
+// longest single wait the client will honour (maxWait <= 0 means no cap).
+// maxRetries <= 0 disables retries.
+func WithRetry(maxRetries int, maxWait time.Duration) Option {
+	return func(c *Client) {
+		c.retry.maxRetries = max(maxRetries, 0)
+		c.retry.maxWait = maxWait
 	}
-	return code >= 500 && code <= 599
 }
 
-// backoff returns the delay before attempt n (1-based), with full jitter.
+// WithRetryNotify registers a callback invoked before each retry sleep. A nil
+// callback is a no-op.
+func WithRetryNotify(fn func(RetryInfo)) Option {
+	return func(c *Client) { c.retry.notify = fn }
+}
+
+// retryDelay decides whether resp is worth retrying and how long to wait first.
+// attempt is the 0-based retry about to be made.
 //
-// Jitter matters more than the exact curve: several CLI invocations started by
-// the same CI job hit the same rate limit at the same moment, and a fixed
-// schedule would have them all retry in lockstep and collide again.
-func (c *Client) backoff(attempt int) time.Duration {
-	base := c.retryBase
-	if base <= 0 {
-		base = retryBaseDelay
-	}
-	d := base << (attempt - 1)
-	if d > maxRetryDelay || d <= 0 { // d <= 0 guards the shift overflowing
-		d = maxRetryDelay
-	}
-	// Full jitter: anywhere in (0, d].
-	return time.Duration(rand.Int64N(int64(d))) + 1
-}
-
-// retryDelay decides how long to wait before the next attempt. A server-sent
-// Retry-After wins over the computed backoff, since the server knows when it
-// will be ready, but is capped so it cannot stall a build indefinitely.
-func (c *Client) retryDelay(attempt int, retryAfter string) time.Duration {
-	if d, ok := parseRetryAfter(retryAfter); ok {
-		if d > maxRetryAfter {
-			return maxRetryAfter
+// Every endpoint is a POST and some (automate) have side effects, so only
+// responses where the server has said the request was not processed qualify: a
+// 429 always, and a 503 only when it carries Retry-After, which is the server
+// explicitly inviting a retry. Other 5xx are left to the caller.
+func (p retryPolicy) retryDelay(resp *http.Response, attempt int) (time.Duration, bool) {
+	switch resp.StatusCode {
+	case http.StatusTooManyRequests:
+		if d, ok := serverWait(resp.Header, p.now()); ok {
+			return d, true
 		}
-		if d < 0 {
-			return 0
-		}
-		return d
-	}
-	return c.backoff(attempt)
-}
-
-// parseRetryAfter reads the header in either permitted form: a seconds count,
-// or an HTTP date. An unparseable value is ignored rather than guessed at, and
-// the caller falls back to the computed backoff.
-func parseRetryAfter(v string) (time.Duration, bool) {
-	v = strings.TrimSpace(v)
-	if v == "" {
-		return 0, false
-	}
-	if secs, err := strconv.Atoi(v); err == nil {
-		return time.Duration(secs) * time.Second, true
-	}
-	if t, err := http.ParseTime(v); err == nil {
-		return time.Until(t), true
+		return fallbackBackoff << attempt, true
+	case http.StatusServiceUnavailable:
+		return parseRetryAfter(resp.Header.Get("Retry-After"), p.now())
 	}
 	return 0, false
 }
 
-// sleepFor waits, but never past the context. Retries are bounded by the same
-// deadline as the request they belong to, so `--timeout 30s` cannot be extended
-// by a backoff and a hung server cannot outlive it.
-func sleepFor(ctx context.Context, d time.Duration) error {
-	if d <= 0 {
-		return ctx.Err()
+// serverWait reads the wait the server asked for: Retry-After first, then the
+// rate-limit reset headers as a fallback.
+func serverWait(h http.Header, now time.Time) (time.Duration, bool) {
+	if d, ok := parseRetryAfter(h.Get("Retry-After"), now); ok {
+		return d, true
 	}
+	if rl := ParseRateLimit(h, now); !rl.Reset.IsZero() {
+		return max(rl.Reset.Sub(now), 0), true
+	}
+	return 0, false
+}
+
+// parseRetryAfter parses a Retry-After value, either delta seconds or an HTTP
+// date (RFC 9110 section 10.2.3). A date in the past means "now".
+func parseRetryAfter(v string, now time.Time) (time.Duration, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, false
+	}
+	if secs, err := strconv.ParseInt(v, 10, 64); err == nil {
+		if secs < 0 {
+			return 0, false
+		}
+		return time.Duration(secs) * time.Second, true
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		return max(t.Sub(now), 0), true
+	}
+	return 0, false
+}
+
+// sleepCtx waits for d or until ctx is done, whichever comes first.
+func sleepCtx(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {
@@ -124,9 +121,61 @@ func sleepFor(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// notifyRetry hands a retry to the sink, when one is installed.
-func (c *Client) notifyRetry(info RetryInfo) {
-	if c.retryNotify != nil {
-		c.retryNotify(info)
+// send performs the request built by build, retrying rate-limited responses per
+// the client's policy. build is called once per attempt so each try gets a
+// fresh body. On a non-2xx final response it returns the decoded *APIError,
+// carrying the server's requested wait when there was one. A request that
+// fails before any response (network error) is never retried here. timed
+// applies the configured timeout to each attempt; streams pass false so the
+// timeout never cuts an SSE body off.
+func (c *Client) send(ctx context.Context, timed bool, build func() (*http.Request, error)) (*http.Response, error) {
+	hc := c.http
+	if timed {
+		hc = c.timedHTTP()
 	}
+	for attempt := 0; ; attempt++ {
+		req, err := build()
+		if err != nil {
+			return nil, err
+		}
+		resp, err := hc.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		c.deprecation.check(req, resp)
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			return resp, nil
+		}
+
+		wait, retryable := c.retry.retryDelay(resp, attempt)
+		if retryable && attempt < c.retry.maxRetries && (c.retry.maxWait <= 0 || wait <= c.retry.maxWait) {
+			drain(resp)
+			if c.retry.notify != nil {
+				c.retry.notify(RetryInfo{Attempt: attempt + 1, MaxRetries: c.retry.maxRetries, Status: resp.StatusCode, Wait: wait})
+			}
+			if err := c.retry.sleep(ctx, wait); err != nil {
+				return nil, err
+			}
+			continue
+		}
+
+		// Only report a wait the server actually asked for, never the local
+		// fallback backoff, so the error never invents a retry time.
+		apiErr := decodeError(resp)
+		resp.Body.Close()
+		if retryable {
+			// Round up to whole seconds: a reset-header wait can be fractional,
+			// and rounding it down would tell the caller to wait 0s.
+			if w, ok := serverWait(resp.Header, c.retry.now()); ok && w > 0 {
+				apiErr.RetryAfter = time.Duration(math.Ceil(w.Seconds())) * time.Second
+			}
+		}
+		return nil, apiErr
+	}
+}
+
+// drain discards and closes a response body so the connection can be reused.
+func drain(resp *http.Response) {
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	resp.Body.Close()
 }

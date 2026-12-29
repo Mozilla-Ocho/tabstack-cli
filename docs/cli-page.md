@@ -124,7 +124,6 @@ tabstack keys revoke <key-id> --yes                 # irreversible; asks first
 | `tabstack config show` | Stored config for every org, secrets redacted |
 | `tabstack config path` | Print the config file path |
 | `tabstack config drop-legacy-key` | Remove a pre-organisation key |
-| `tabstack mcp` | Run a local MCP server over stdio |
 
 Run `tabstack <command> --help` for the full flag list on any command.
 
@@ -186,22 +185,6 @@ A selector is a name (`job-posting`), a category (`jobs`), or a repo path
 (`jobs/job-posting.json`). The store defaults to
 `$XDG_CONFIG_HOME/tabstack/schemas`; `--storage` points at another.
 
-### MCP server
-
-```bash
-tabstack mcp
-```
-
-Exposes the API as tools an MCP client can call. Claude Desktop or IDE config:
-
-```json
-{
-  "mcpServers": {
-    "tabstack": { "command": "tabstack", "args": ["mcp"] }
-  }
-}
-```
-
 ## Common options
 
 | Flag | Meaning |
@@ -210,8 +193,8 @@ Exposes the API as tools an MCP client can call. Claude Desktop or IDE config:
 | `--org <selector>` | Act as another organisation for one command |
 | `-o, --output pretty\|json` | Force an output mode |
 | `--no-color` | Disable colour (or set `NO_COLOR`) |
-| `--timeout <dur>` | Non-streaming request timeout, default `2m`, `0` disables |
-| `--retries <n>` | Retry transient failures, default `2`, `0` disables |
+| `--timeout <dur>` | Timeout per non-streaming request attempt, default `2m`, `0` disables |
+| `--max-retries <n>` | Retries for a rate-limited call, default `2`, `0` disables |
 | `--max-duration <dur>` | Bound a whole stream (`agent automate`, `agent research`) |
 | `--debug` | Request id, timing, and rate limits to stderr |
 
@@ -268,9 +251,10 @@ fi
 
 ### Retries and cancellation
 
-Transient failures (408, 409, 429, 5xx) are retried twice by default with
-exponential backoff and jitter, honouring `Retry-After`. A `400` or `404` is
-never retried. Tune with `--retries`.
+A `429`, or a `503` that carries `Retry-After`, is retried twice by default
+after the wait the server asks for. Other errors, including other 5xx responses
+and network failures, are never retried, because a request may already have had
+an effect. Tune with `--max-retries`.
 
 Ctrl-C cancels the request in flight rather than killing the process, prints
 `cancelled` to stderr, and exits `1`.

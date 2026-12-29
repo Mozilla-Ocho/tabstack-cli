@@ -92,7 +92,7 @@ geo = "GB"
 timeout = "45s"
 max_duration = "10m"
 concurrency = 8
-retries = 0
+max_retries = 0
 `
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
@@ -111,8 +111,8 @@ retries = 0
 		t.Errorf("concurrency = %v", pc.Concurrency)
 	}
 	// An explicit zero must survive, which is why these are pointers.
-	if pc.Retries == nil || *pc.Retries != 0 {
-		t.Errorf("retries = %v, want an explicit 0", pc.Retries)
+	if pc.MaxRetries == nil || *pc.MaxRetries != 0 {
+		t.Errorf("max_retries = %v, want an explicit 0", pc.MaxRetries)
 	}
 	// A relative storage path resolves against the file, not the caller.
 	if pc.Storage != filepath.Join(dir, "schemas") {
@@ -204,12 +204,12 @@ func TestFindProjectConfigWalksUp(t *testing.T) {
 func TestFindProjectConfigEnvOverrides(t *testing.T) {
 	dir := t.TempDir()
 	explicit := filepath.Join(dir, "custom.toml")
-	if err := os.WriteFile(explicit, []byte("retries = 1\n"), 0o644); err != nil {
+	if err := os.WriteFile(explicit, []byte("max_retries = 1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// A file that discovery would otherwise find.
 	local := t.TempDir()
-	if err := os.WriteFile(filepath.Join(local, ProjectFileName), []byte("retries = 9\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(local, ProjectFileName), []byte("max_retries = 9\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

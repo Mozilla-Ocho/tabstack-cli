@@ -5,8 +5,8 @@ only to the console host (`console.tabstack.ai`). API keys are a separate,
 organisation-scoped credential and live under [`keys`](keys.md).
 
 The session is refreshed automatically. Refresh is single-flight within a
-process, and because the CLI and a running MCP server share one stored session,
-a rotation by one is picked up by the other rather than forcing a re-login.
+process, and because concurrent CLI invocations share one stored session, a
+rotation by one is picked up by the others rather than forcing a re-login.
 
 - [`auth login`](#auth-login)
 - [`auth status`](#auth-status)

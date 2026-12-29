@@ -16,6 +16,7 @@ import (
 	"github.com/charmbracelet/fang"
 
 	"github.com/Mozilla-Ocho/tabstack-cli/cmd"
+	"github.com/Mozilla-Ocho/tabstack-cli/internal/client"
 	"github.com/Mozilla-Ocho/tabstack-cli/internal/ui"
 )
 
@@ -68,15 +69,28 @@ type coded interface {
 	Code() int
 }
 
-// errorHandler renders command failures. Cancellation is special-cased: the
-// user pressed Ctrl-C, so a red ERROR box announcing what they just asked for
-// is theatre. Everything else goes through fang's default rendering.
+// errorHandler renders command failures. Under JSON output (-o json, or stdout
+// piped) it is a single {"error": ...} object, so an agent parsing stderr never
+// meets fang's styled block. Otherwise cancellation is special-cased: the user
+// pressed Ctrl-C, so a red ERROR box announcing what they just asked for is
+// theatre. Everything else goes through fang's default rendering.
 func errorHandler(w io.Writer, styles fang.Styles, err error) {
+	if cmd.JSONOutput() {
+		cmd.PrintJSONError(w, err)
+		return
+	}
 	if errors.Is(err, cmd.ErrInterrupted) {
 		_, _ = fmt.Fprintln(w, "cancelled")
 		return
 	}
-	fang.DefaultErrorHandler(w, styles, err)
+	// fang title-cases the first word of a rendered error, so "api error
+	// (401)" would reach users as "Api error (401)". Lead with a plain word
+	// in pretty output only; the JSON form above keeps the documented text.
+	shown := err
+	if _, ok := errors.AsType[*client.APIError](err); ok {
+		shown = fmt.Errorf("request failed: %w", err)
+	}
+	fang.DefaultErrorHandler(w, styles, shown)
 
 	// Only for failures we cannot explain. A footer on every dropped
 	// connection would train people to skip it.

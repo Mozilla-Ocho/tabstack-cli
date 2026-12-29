@@ -19,7 +19,6 @@ the code in this repository, so where the two disagree, these are current.
 | [auth](auth.md) | `auth login`, `status`, `switch`, `logout`, `sessions` | console |
 | [keys](keys.md) | `keys create`, `list`, `use`, `revoke` | console |
 | [config](config.md) | `config show`, `path`, `drop-legacy-key` | local disk |
-| [mcp](mcp.md) | `mcp` | both |
 
 `cli-page.md` sits alongside these but is **not part of this reference**: it is
 a drop-in replacement for the published page at
@@ -51,13 +50,13 @@ failed in-band.
 |---|---|---|
 | `-o, --output pretty\|json` | everything | force an output mode |
 | `--no-color` | everything | disable colour (or set `NO_COLOR`) |
-| `--api-key`, `--key` | `extract`, `generate`, `agent`, `mcp` | override the product credential |
-| `--base-url` | `extract`, `generate`, `agent`, `mcp`, `config` | product API host |
-| `--auth-url` | `auth`, `keys`, `config`, `mcp` | console host |
-| `--timeout <dur>` | `extract`, `generate`, `agent`, `mcp` | non-streaming deadline, default `2m`, `0` disables |
-| `--retries <n>` | `extract`, `generate`, `agent`, `mcp` | retry 408/409/429/5xx, default `2`, `0` disables |
+| `--api-key`, `--key` | `extract`, `generate`, `agent` | override the product credential |
+| `--base-url` | `extract`, `generate`, `agent`, `config` | product API host |
+| `--auth-url` | `auth`, `keys`, `config` | console host |
+| `--timeout <dur>` | `extract`, `generate`, `agent` | deadline per non-streaming request attempt, default `2m`, `0` disables |
+| `--max-retries <n>` | `extract`, `generate`, `agent` | retries for a `429`, or a `503` with `Retry-After`, default `2`, `0` disables |
 | `--org <selector>` | `extract`, `generate`, `agent`, `keys`, `auth login` | act as another organisation, once |
-| `--debug` | `extract`, `generate`, `agent`, `mcp` | request id, timing, rate limits to stderr |
+| `--debug` | everything | trace id, timing, rate limits to stderr (product calls only) |
 
 A flag only appears on the commands that read it, so passing `--api-key` to
 `keys list` is an error rather than a silent no-op.
@@ -69,7 +68,7 @@ searching upwards from the working directory and sits between environment
 variables and your own config: **flags > env > project > user config > default**.
 
 It may set `active_org`, `storage`, `output`, `effort`, `geo`, `timeout`,
-`max_duration`, `concurrency`, and `retries`, and nothing else. Credentials and
+`max_duration`, `concurrency`, and `max_retries`, and nothing else. Credentials and
 endpoints are rejected with exit `2`, because a project file arrives by
 `git clone` and must not be able to carry a key or redirect where yours is sent.
 

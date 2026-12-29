@@ -54,7 +54,7 @@ type ProjectConfig struct {
 	// Pointers so an explicit 0, which is meaningful for both, is
 	// distinguishable from the field being absent.
 	Concurrency *int `toml:"concurrency,omitempty"`
-	Retries     *int `toml:"retries,omitempty"`
+	MaxRetries  *int `toml:"max_retries,omitempty"`
 
 	// Path is where the file was found. Not a setting.
 	Path string `toml:"-"`
@@ -197,7 +197,7 @@ func sortedAllowed() []string {
 // that compares the two.
 var projectKeyNames = []string{
 	"active_org", "storage", "output", "effort", "geo",
-	"timeout", "max_duration", "concurrency", "retries",
+	"timeout", "max_duration", "concurrency", "max_retries",
 }
 
 // ErrNoProjectConfig is returned by helpers that require a project file.

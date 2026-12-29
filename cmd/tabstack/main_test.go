@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -20,6 +21,9 @@ import (
 // they asked for, so it gets a bare line rather than fang's red error block.
 // Everything else still goes through the default rendering.
 func TestErrorHandlerRendersCancellationPlainly(t *testing.T) {
+	// Tests run with stdout piped, which resolves to JSON output; this test is
+	// about the pretty rendering, so pin it.
+	setOutput(t, "pretty")
 	cases := []struct {
 		name      string
 		err       error
@@ -155,5 +159,33 @@ func TestUsageErrorsExplainThemselves(t *testing.T) {
 				t.Errorf("output does not mention %q:\n%s", tc.want, out)
 			}
 		})
+	}
+}
+
+// setOutput sets the root --output flag for one test. errorHandler reads the
+// resolved mode through cmd.JSONOutput, which reads that flag.
+func setOutput(t *testing.T, mode string) {
+	t.Helper()
+	root := cmd.NewRootCmd()
+	if err := root.PersistentFlags().Set("output", mode); err != nil {
+		t.Fatalf("set --output: %v", err)
+	}
+	t.Cleanup(func() { _ = root.PersistentFlags().Set("output", "") })
+}
+
+// TestErrorHandlerJSON: under JSON output every failure, cancellation included,
+// is one {"error": ...} object, so an agent parsing stderr never meets plain
+// text.
+func TestErrorHandlerJSON(t *testing.T) {
+	setOutput(t, "json")
+	for _, err := range []error{cmd.ErrInterrupted, errors.New("boom")} {
+		var buf bytes.Buffer
+		errorHandler(&buf, fang.Styles{}, err)
+		var got struct {
+			Error string `json:"error"`
+		}
+		if jerr := json.Unmarshal(buf.Bytes(), &got); jerr != nil || got.Error != err.Error() {
+			t.Errorf("errorHandler(%v) = %q, want a JSON error object", err, buf.String())
+		}
 	}
 }
