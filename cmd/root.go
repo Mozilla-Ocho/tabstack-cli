@@ -284,19 +284,26 @@ func setupApp(cmd *cobra.Command) error {
 		return err
 	}
 
-	// --org wins; a project file's active_org is the next rung down, above the
-	// user's own active organisation. It is a selector, not a credential, so a
-	// repository can say which of *your* organisations it works against.
-	orgSelector, orgSource := flagOrg, "--org"
-	if orgSelector == "" && base.project != nil && base.project.ActiveOrg != "" {
-		orgSelector, orgSource = base.project.ActiveOrg, base.project.Path
-	}
-	if orgSelector != "" {
-		id, err := resolveOrgLocal(base.cfg, orgSelector)
+	// --org wins and fails hard when it does not resolve. A project file's
+	// active_org is the next rung down, above the user's own active
+	// organisation. It is a selector, not a credential, so a repository can say
+	// which of *your* organisations it works against. Because it arrives by git
+	// clone rather than by the user's choice, it never outranks an explicit key
+	// (--api-key or TABSTACK_API_KEY, the documented CI setup), and an org the
+	// user does not hold is a warning, not a failure of every command.
+	if flagOrg != "" {
+		id, err := resolveOrgLocal(base.cfg, flagOrg)
 		if err != nil {
-			return withCode(2, fmt.Errorf("organisation %q, selected by %s: %w", orgSelector, orgSource, err))
+			return withCode(2, fmt.Errorf("organisation %q, selected by --org: %w", flagOrg, err))
 		}
 		base.orgOverride = id
+	} else if p := base.project; p != nil && p.ActiveOrg != "" && flagAPIKey == "" && os.Getenv(config.EnvAPIKey) == "" {
+		id, err := resolveOrgLocal(base.cfg, p.ActiveOrg)
+		if err != nil {
+			printProjectOrgWarning(base.renderer, p.ActiveOrg, p.Path, err)
+		} else {
+			base.orgOverride = id
+		}
 	}
 
 	res, err := base.cfg.ResolveAPIKey(config.KeyRequest{Flag: flagAPIKey, OrgOverride: base.orgOverride})
@@ -322,6 +329,19 @@ func setupApp(cmd *cobra.Command) error {
 
 	rootApp = base
 	return nil
+}
+
+// printProjectOrgWarning says a project file's active_org was ignored because
+// it does not match a stored organisation: a line in pretty mode, a JSON object
+// in JSON mode.
+func printProjectOrgWarning(r ui.Renderer, selector, path string, err error) {
+	msg := fmt.Sprintf("ignoring active_org %q from %s: %v", selector, path, err)
+	if r.Mode == ui.ModeJSON {
+		line, _ := json.Marshal(map[string]string{"warning": msg})
+		fmt.Fprintln(r.Err, string(line))
+		return
+	}
+	fmt.Fprintln(r.Err, "warning: "+msg)
 }
 
 // printActingOrg notes the --org override on stderr: a line in pretty mode, a

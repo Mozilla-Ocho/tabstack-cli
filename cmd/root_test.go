@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -350,4 +351,56 @@ func TestPrintActingOrg(t *testing.T) {
 	if got := buf.String(); got != "acting as organisation Acme (org_1)\n" {
 		t.Errorf("pretty = %q", got)
 	}
+}
+
+// TestSetupAppProjectOrg pins how a project file's active_org interacts with
+// explicit keys and with orgs the user does not hold: it must never break a
+// product command that would otherwise run.
+func TestSetupAppProjectOrg(t *testing.T) {
+	writeProject := func(t *testing.T) {
+		t.Helper()
+		dir := t.TempDir()
+		path := dir + "/.tabstack.toml"
+		if err := os.WriteFile(path, []byte("active_org = \"acme\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("TABSTACK_PROJECT_CONFIG", path)
+		t.Setenv("TABSTACK_NO_PROJECT_CONFIG", "")
+	}
+
+	t.Run("an env key wins over an unresolvable project org", func(t *testing.T) {
+		isolate(t)
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir()) // no stored orgs
+		t.Setenv("TABSTACK_API_KEY", "env-key")
+		t.Setenv("TABSTACK_BASE_URL", "")
+		writeProject(t)
+		flagOutput, flagAPIKey, flagOrg = "json", "", ""
+
+		if err := setupApp(&cobra.Command{}); err != nil {
+			t.Fatalf("setupApp: %v", err)
+		}
+		if rootApp.key.APIKey != "env-key" {
+			t.Errorf("api key = %q, want the env key", rootApp.key.APIKey)
+		}
+		if rootApp.orgOverride != "" {
+			t.Errorf("orgOverride = %q, want none", rootApp.orgOverride)
+		}
+	})
+
+	t.Run("an unknown project org warns instead of failing", func(t *testing.T) {
+		isolate(t)
+		cfgHome := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", cfgHome)
+		t.Setenv("TABSTACK_API_KEY", "")
+		t.Setenv("TABSTACK_BASE_URL", "")
+		writeProject(t)
+		flagOutput, flagAPIKey, flagOrg = "json", "", ""
+
+		err := setupApp(&cobra.Command{})
+		// With no stored key either, the failure must be the missing key, not
+		// the project's organisation.
+		if codeOf(err) != 2 || strings.Contains(err.Error(), "acme") {
+			t.Errorf("err = %v, want the no-API-key error", err)
+		}
+	})
 }
