@@ -264,6 +264,10 @@ key is an error too, so a typo does not fail quietly.
 | Allowed | `active_org`, `storage`, `output`, `effort`, `geo`, `timeout`, `max_duration`, `concurrency`, `max_retries` |
 | Rejected | `api_key`, `legacy_api_key`, `session`, `orgs`, `base_url`, `auth_url` |
 
+`active_org` applies to `extract`, `generate`, and `agent`. It is ignored when
+`--api-key` or `TABSTACK_API_KEY` is set, and an organisation you have not stored
+is skipped with a warning rather than failing the command.
+
 `tabstack config show` reports the file it found and what it contributed. For a
 reproducible CI run, `TABSTACK_NO_PROJECT_CONFIG=1` ignores project config
 entirely, and `TABSTACK_PROJECT_CONFIG=/path` uses one specific file.

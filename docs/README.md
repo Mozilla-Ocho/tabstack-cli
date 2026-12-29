@@ -67,8 +67,8 @@ A repository may ship a `.tabstack.toml` pinning shared settings. It is found by
 searching upwards from the working directory and sits between environment
 variables and your own config: **flags > env > project > user config > default**.
 
-It may set `active_org` (used by `extract`, `generate`, and `agent`; `keys` and
-`auth status` still use your own active organisation), `storage`, `output`, `effort`, `geo`, `timeout`,
+It may set `active_org` (used by `extract`, `generate`, and `agent` only, and
+ignored when an API key is passed or set in `TABSTACK_API_KEY`), `storage`, `output`, `effort`, `geo`, `timeout`,
 `max_duration`, `concurrency`, and `max_retries`, and nothing else. Credentials and
 endpoints are rejected with exit `2`, because a project file arrives by
 `git clone` and must not be able to carry a key or redirect where yours is sent.

@@ -66,7 +66,7 @@ All reads and writes go through `config.CredentialStore` (`Load`/`Save`/`Path`) 
 
 `applyProjectConfig` pushes settings through **pflag** rather than the bound variables, so a bad value fails with the flag's own parser message. The `Changed()` check is the crux: flags carry meaningful defaults (`--timeout 2m`, `--max-retries 2`, `--concurrency 4`), so without it the default would always beat the file and project config would silently never apply. Settings for flags a command does not have are skipped, so a project pinning `--concurrency` does not break `auth status`.
 
-Ordering matters in `setupBase`: project config is applied **before** `newRenderer()`, because it can set `--output`. `active_org` is fed through the existing `orgOverride` path rather than mutating `cfg.ActiveOrg`, which would otherwise be written back to the user's own config on the next `Save`.
+Ordering matters in `setupBase`: project config is applied **before** `newRenderer()`, because it can set `--output`. `active_org` is fed through the existing `orgOverride` path rather than mutating `cfg.ActiveOrg`, which would otherwise be written back to the user's own config on the next `Save`. Unlike `--org`, it never fails a command: it is skipped when an explicit key (`--api-key`, `TABSTACK_API_KEY`) is set, and an unresolvable selector prints a `warning` and falls back to the user's active org.
 
 Messages here lead with a literal word (`project config /path/... sets ...`) rather than the path, because fang title-cases the first word and turned `/tmp/proj/...` into `/Tmp/Proj/...`. That is the blind spot documented in `scripts/lint-copy.sh`: a format string starting with `%s` hides the substitution from the rule.
 

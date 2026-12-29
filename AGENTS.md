@@ -85,11 +85,16 @@ working directory and stopping at the repository root or `$HOME`. It sits
 between environment variables and the user's config: **flags > env > project >
 user config > default**.
 
-It may set only `active_org` (used by `extract`, `generate`, and `agent`; `keys` and `auth status` still use your own active organisation), `storage`, `output`, `effort`, `geo`, `timeout`,
+It may set only `active_org`, `storage`, `output`, `effort`, `geo`, `timeout`,
 `max_duration`, `concurrency`, and `max_retries`. Credentials (`api_key`,
 `session`, `orgs`) and endpoints (`base_url`, `auth_url`) are **rejected with
 exit `2`**, so a cloned repository can neither carry a key nor redirect where
 yours is sent. An unknown key is exit `2` as well.
+
+`active_org` is used by `extract`, `generate`, and `agent` only (`keys` and
+`auth status` still use your own active organisation). It is ignored when
+`--api-key` or `TABSTACK_API_KEY` is set, and an organisation you have not
+stored is skipped with a `warning` line on stderr, not an error.
 
 For a reproducible run set **`TABSTACK_NO_PROJECT_CONFIG=1`**, which ignores
 any project file. `TABSTACK_PROJECT_CONFIG=/path` selects one explicitly.
@@ -461,6 +466,7 @@ command line prints plain text, so put `-o json` first.)
 | `error` | The command failed. Last line before a non-zero exit. | `{"error":"api error (429): slow down (retry after 40s)","status":429,"retry_after_seconds":40}` |
 | `retry` | A rate-limited call is about to be retried. | `{"retry":{"status":429,"attempt":1,"max_retries":2,"wait_ms":3000}}` |
 | `deprecation` | The API marked the endpoint deprecated or set a removal date. Printed once per endpoint. | `{"deprecation":{"method":"POST","endpoint":"/v1/extract/json","sunset":"2027-01-01T00:00:00Z","link":"https://…"}}` |
+| `warning` | A project file's `active_org` names an organisation you have not stored, so it was ignored. | `{"warning":"ignoring active_org \"acme\" from /repo/.tabstack.toml: …"}` |
 | `acting_org` | `--org` is in effect. | `{"acting_org":{"id":"…","name":"Acme"}}` |
 | `debug` | `--debug` is set; one per API call. | `{"debug":{"method":"POST","status":200,"elapsed_ms":342,"trace_id":"…","ratelimit":{…}}}` |
 | `provenance` | `--provenance` is set on `extract` or `generate`; one per fetch. Fields the API did not send are left out. | `{"provenance":{"final_url":"https://example.com/","origin_status":200,"retrieved_at":"…","checksum":"sha256:…","cache":"miss","trace_id":"…"}}` |
