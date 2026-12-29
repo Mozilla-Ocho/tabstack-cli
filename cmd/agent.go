@@ -412,9 +412,23 @@ func classifyStreamError(parent context.Context, err error, maxDuration, elapsed
 		return withCode(1, ErrInterrupted)
 	}
 	if maxDuration > 0 && errors.Is(err, context.DeadlineExceeded) {
-		return withCode(1, fmt.Errorf(
-			"stopped after %s: the --max-duration limit of %s was reached",
-			elapsed.Round(time.Second), maxDuration))
+		// Wrap DeadlineExceeded so IsLikelyBug sees an understood failure and
+		// no bug-report footer is printed; the message stays the readable one.
+		return withCode(1, &expiredError{
+			msg: fmt.Sprintf("stopped after %s: the --max-duration limit of %s was reached",
+				elapsed.Round(time.Second), maxDuration),
+			err: err,
+		})
 	}
 	return classifyError(err)
 }
+
+// expiredError reports a --max-duration expiry in words while still matching
+// errors.Is(err, context.DeadlineExceeded).
+type expiredError struct {
+	msg string
+	err error
+}
+
+func (e *expiredError) Error() string { return e.msg }
+func (e *expiredError) Unwrap() error { return e.err }

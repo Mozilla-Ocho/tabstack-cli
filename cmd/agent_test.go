@@ -225,6 +225,9 @@ func TestStreamCancellation(t *testing.T) {
 		if errors.Is(coded, ErrInterrupted) {
 			t.Error("expiry should not look like a user interrupt")
 		}
+		if IsLikelyBug(coded) {
+			t.Error("expiry is an understood failure and must not print the bug-report footer")
+		}
 		for _, want := range []string{"--max-duration", limit.String()} {
 			if !strings.Contains(coded.Error(), want) {
 				t.Errorf("message missing %q: %v", want, coded)
