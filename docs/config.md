@@ -11,7 +11,7 @@ The config lives at `$XDG_CONFIG_HOME/tabstack/config.toml` (usually
 refusal.
 
 **Migration** from a pre-organisation config happens automatically on the next
-save and is lossless: the old top-level `api_key` becomes `legacy_key`, and is
+save and is lossless: the old top-level `api_key` becomes `legacy_api_key`, and is
 only used while no organisation is active. There is deliberately no
 `config migrate` command, because it would be a no-op nobody knows when to run.
 
