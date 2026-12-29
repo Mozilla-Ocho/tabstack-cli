@@ -464,9 +464,9 @@ described in [openapi.yaml](openapi.yaml).
 
 ## Feedback
 
-For bugs in the CLI itself, use this repo's
+For bugs and feature requests in the CLI itself, use this repo's
 [issue templates](https://github.com/Mozilla-Ocho/tabstack-cli/issues/new/choose).
-Report Tabstack API, SDK, and docs problems, or request a feature, in
+Report Tabstack API, SDK, and docs problems or ideas in
 [tabstack-feedback](https://github.com/Mozilla-Ocho/tabstack-feedback/issues/new/choose).
 Include the CLI version (`tabstack --version`) and, when relevant, the trace id
 that `--debug` prints (shown as `trace=`) when the response carries one. Never

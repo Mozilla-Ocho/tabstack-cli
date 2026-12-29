@@ -45,7 +45,7 @@ Before opening a pull request:
 
 ## Reporting bugs and requesting features
 
-For bugs in the CLI itself, use the issue templates. For Tabstack API, SDK,
+For bugs and feature requests in the CLI itself, use the issue templates. For Tabstack API, SDK,
 and docs problems or ideas, use
 [tabstack-feedback](https://github.com/Mozilla-Ocho/tabstack-feedback/issues/new/choose).
 For security issues, follow [SECURITY.md](SECURITY.md)
