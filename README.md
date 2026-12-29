@@ -469,8 +469,8 @@ For bugs and feature requests in the CLI itself, use this repo's
 Report Tabstack API, SDK, and docs problems or ideas in
 [tabstack-feedback](https://github.com/Mozilla-Ocho/tabstack-feedback/issues/new/choose).
 Include the CLI version (`tabstack --version`) and, when relevant, the trace id
-that `--debug` prints (shown as `trace=`, or `trace_id` with `--output json`)
-when the response carries one. Never paste API keys or personal data into an
+that `--debug` prints (shown as `trace=`, or `trace_id` in JSON output, which is the default when
+output is piped) when the response carries one. Never paste API keys or personal data into an
 issue.
 
 ## Contributing
