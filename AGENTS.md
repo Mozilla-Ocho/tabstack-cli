@@ -150,7 +150,7 @@ Non-streaming. Single JSON response, or NDJSON for a batch (see **Batches**).
 | `--effort min\|standard\|max` | no | Fetch effort, default `standard`. See table below. |
 | `--geo <CC>` | no | ISO 3166-1 alpha-2 country, e.g. `GB`. Format is checked locally (two ASCII letters, any case); a bad value exits `2` with no request. An empty value means no geotargeting. |
 | `--metadata` | no | Include page metadata (title, author, …) in the response. |
-| `--raw` | no | Print **only** `content`, no envelope, no header, in either mode. Mutually exclusive with `--metadata` (exit `2`), and with several URLs unless `--output-dir` is set. |
+| `--raw` | no | Print **only** `content`, no envelope, no header, in either mode. Mutually exclusive with `--metadata` (exit `2`), and with several URLs or `--batch` unless `--output-dir` is set. |
 | `--no-cache` | no | Bypass cache, fetch fresh. |
 | `-p`, `--provenance` | no | Print the source document's final URL, origin status, retrieval time, checksum, and cache status to **stderr** (see [stderr](#stderr)). stdout is unchanged. One URL only: exits `2` with several URLs, `--batch`, or `--output-dir`. |
 
@@ -440,8 +440,8 @@ every response carrying an `x-trace-id` appends `(trace id <id>)`:
 
 | Status | Appended |
 |--------|----------|
-| `401` | `The key may be revoked or expired: run tabstack auth login, or check tabstack auth status` |
-| `403` | `The key may belong to a different organisation: check tabstack auth status, and --org if you passed it` |
+| `401` | ``The key may be revoked or expired: run `tabstack auth login`, or check `tabstack auth status` `` |
+| `403` | ``The key may belong to a different organisation: check `tabstack auth status`, and --org if you passed it`` |
 | `429` | `(retry after <n>s)` when the server named a wait |
 
 Quote the trace id in a support request; `--debug` is not needed to get it.

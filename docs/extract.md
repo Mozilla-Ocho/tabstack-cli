@@ -207,8 +207,8 @@ The hash is always present, so a name is a pure function of its URL. Adding a
 URL to the list never renames the others, which makes repeat runs idempotent.
 An existing file is refused unless `--force` is given.
 
-`--raw` with more than one URL and no `--output-dir` is exit `2`: the documents
-would run together on stdout with nothing to separate them.
+`--raw` with more than one URL or `--batch`, and no `--output-dir`, is exit `2`:
+the documents would run together on stdout with nothing to separate them.
 
 ### Exit codes
 

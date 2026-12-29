@@ -257,7 +257,8 @@ and network failures, are never retried, because a request may already have had
 an effect. Tune with `--max-retries`.
 
 Ctrl-C cancels the request in flight rather than killing the process, prints
-`cancelled` to stderr, and exits `1`.
+`cancelled` to stderr (`{"error":"cancelled"}` under `--output json`), and
+exits `1`.
 
 ## Shell completion
 

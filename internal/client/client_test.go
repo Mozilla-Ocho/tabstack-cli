@@ -183,11 +183,10 @@ func TestAPIErrorPlainBody(t *testing.T) {
 // TestAPIErrorMessage covers the rendered shape: the greppable core, the
 // status-specific guidance, and the trace id.
 //
-// Two properties matter beyond the wording. The literal "api error (NNN):"
-// substring must survive, because that is what anything parsing stderr today
-// matches on. And the message must not *start* with "api": fang title-cases the
-// first word of a rendered error, which is what turned it into "Api error" and
-// silently broke that same grep.
+// Beyond the wording, the literal "api error (NNN):" substring must survive,
+// because that is what anything parsing stderr matches on. (The pretty-mode
+// error handler adds a "request failed: " prefix so fang's title-casing does
+// not turn it into "Api error".)
 func TestAPIErrorMessage(t *testing.T) {
 	cases := []struct {
 		name        string
