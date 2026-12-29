@@ -448,3 +448,23 @@ func TestBatchOutcome(t *testing.T) {
 		})
 	}
 }
+
+func TestRunExtractBatchCancelledIsInterrupt(t *testing.T) {
+	isolate(t)
+	setTestApp(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := runExtractBatch(ctx, []string{"a", "b"}, batchOptions{concurrency: 1, ext: "md"},
+		func(ctx context.Context, _ string) (json.RawMessage, []byte, error) {
+			return nil, nil, ctx.Err()
+		},
+		func(batchItem) string { return "" },
+	)
+	if got := codeOf(err); got != 1 {
+		t.Errorf("exit code = %d, want 1", got)
+	}
+	if !errors.Is(err, ErrInterrupted) {
+		t.Errorf("err = %v, want ErrInterrupted", err)
+	}
+}

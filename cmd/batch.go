@@ -437,6 +437,11 @@ func runExtractBatch(ctx context.Context, urls []string, opts batchOptions, fetc
 	items := runBatch(ctx, urls, opts.concurrency, fetch, write, func(item batchItem) {
 		emitBatchItem(r, item, prettyBody)
 	})
+	// A cancelled batch is a cancellation, not N failed URLs: exit 1 with
+	// `cancelled`, the same as every other command.
+	if ctx.Err() != nil {
+		return withCode(1, ErrInterrupted)
+	}
 	return batchOutcome(r, items)
 }
 
