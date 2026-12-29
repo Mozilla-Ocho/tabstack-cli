@@ -85,6 +85,11 @@ type APIError struct {
 	// unavailable (503) response, zero when it gave none. It is set once the
 	// client's own retries are spent or the wait exceeded what it will block on.
 	RetryAfter time.Duration
+
+	// TraceID is the x-trace-id response header, the id to quote in a support
+	// request. Carrying it on the error means a failure shows it without the
+	// caller having known to pass --debug beforehand.
+	TraceID string
 }
 
 func (e *APIError) Error() string {
@@ -97,7 +102,27 @@ func (e *APIError) Error() string {
 	if e.RetryAfter > 0 {
 		msg += fmt.Sprintf(" (retry after %s)", e.RetryAfter.Round(time.Second))
 	}
+	if g := e.guidance(); g != "" {
+		msg += ". " + g
+	}
+	if e.TraceID != "" {
+		msg += fmt.Sprintf(" (trace id %s)", e.TraceID)
+	}
 	return msg
+}
+
+// guidance turns the status code into the next thing to try. Only statuses with
+// a specific, actionable cause get one; a generic "check your request" on
+// everything else would be noise. A 429 needs none: the retry-after suffix, or
+// the documented wait-and-retry rule, already says what to do.
+func (e *APIError) guidance() string {
+	switch e.StatusCode {
+	case http.StatusUnauthorized:
+		return "The key may be revoked or expired: run `tabstack auth login`, or check `tabstack auth status`"
+	case http.StatusForbidden:
+		return "The key may belong to a different organisation: check `tabstack auth status`, and --org if you passed it"
+	}
+	return ""
 }
 
 // newRequest builds a POST request to path with body marshalled as JSON.
@@ -182,5 +207,5 @@ func decodeError(resp *http.Response) *APIError {
 	if json.Unmarshal(data, &payload) == nil && payload.Error != "" {
 		msg = payload.Error
 	}
-	return &APIError{StatusCode: resp.StatusCode, Message: msg}
+	return &APIError{StatusCode: resp.StatusCode, Message: msg, TraceID: resp.Header.Get("X-Trace-Id")}
 }

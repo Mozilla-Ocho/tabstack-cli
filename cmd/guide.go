@@ -18,7 +18,9 @@ func newAgentGuideCmd() *cobra.Command {
 		Long: "Print the reference for using tabstack from an AI agent: when to use each " +
 			"command, every flag, output shapes, rate limits, and exit codes. It is " +
 			"embedded in the binary, so it always matches the installed version.",
-		Args:        cobra.NoArgs,
+		Example: "  # Read the guide\n  tabstack agent-guide\n\n" +
+			"  # Save it where an agent can load it\n  tabstack agent-guide > tabstack-agent-guide.md",
+		Args:        noArgsNamed(),
 		Annotations: map[string]string{"skipClient": "true"},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			_, err := fmt.Fprint(cmd.OutOrStdout(), tabstack.AgentGuide)

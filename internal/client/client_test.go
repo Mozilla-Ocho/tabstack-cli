@@ -180,14 +180,124 @@ func TestAPIErrorPlainBody(t *testing.T) {
 	}
 }
 
-func TestAPIErrorMessageFormat(t *testing.T) {
-	withMsg := &APIError{StatusCode: 400, Message: "nope"}
-	if withMsg.Error() != "api error (400): nope" {
-		t.Errorf("Error() = %q", withMsg.Error())
+// TestAPIErrorMessage covers the rendered shape: the greppable core, the
+// status-specific guidance, and the trace id.
+//
+// Beyond the wording, the literal "api error (NNN):" substring must survive,
+// because that is what anything parsing stderr matches on. (The pretty-mode
+// error handler adds a "request failed: " prefix so fang's title-casing does
+// not turn it into "Api error".)
+func TestAPIErrorMessage(t *testing.T) {
+	cases := []struct {
+		name        string
+		err         APIError
+		wantSubstrs []string
+		notSubstrs  []string
+	}{
+		{
+			name:        "message and status",
+			err:         APIError{StatusCode: 400, Message: "nope"},
+			wantSubstrs: []string{"api error (400): nope"},
+		},
+		{
+			name:        "no message",
+			err:         APIError{StatusCode: 503},
+			wantSubstrs: []string{"api error: status 503"},
+		},
+		{
+			name:        "401 points at re-authentication",
+			err:         APIError{StatusCode: 401, Message: "Unauthorized"},
+			wantSubstrs: []string{"api error (401): Unauthorized", "The key may be revoked or expired", "tabstack auth login", "tabstack auth status"},
+		},
+		{
+			name:        "403 points at org scoping",
+			err:         APIError{StatusCode: 403, Message: "Forbidden"},
+			wantSubstrs: []string{"api error (403): Forbidden", "different organisation", "--org"},
+			notSubstrs:  []string{"auth login"},
+		},
+		{
+			name:        "429 with a server wait",
+			err:         APIError{StatusCode: 429, Message: "Too Many Requests", RetryAfter: 30 * time.Second},
+			wantSubstrs: []string{"api error (429): Too Many Requests (retry after 30s)"},
+		},
+		{
+			name:        "trace id present",
+			err:         APIError{StatusCode: 500, Message: "boom", TraceID: "abc-123"},
+			wantSubstrs: []string{"api error (500): boom", "(trace id abc-123)"},
+		},
+		{
+			name:        "trace id absent leaves no empty parens",
+			err:         APIError{StatusCode: 500, Message: "boom"},
+			wantSubstrs: []string{"api error (500): boom"},
+			notSubstrs:  []string{"trace id"},
+		},
+		{
+			name:        "a 404 gets no invented guidance",
+			err:         APIError{StatusCode: 404, Message: "Not Found"},
+			wantSubstrs: []string{"api error (404): Not Found"},
+			notSubstrs:  []string{"Rate limited", "organisation", "auth login"},
+		},
 	}
-	noMsg := &APIError{StatusCode: 503}
-	if noMsg.Error() != "api error: status 503" {
-		t.Errorf("Error() = %q", noMsg.Error())
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.err.Error()
+			for _, want := range tc.wantSubstrs {
+				if !strings.Contains(got, want) {
+					t.Errorf("missing %q in %q", want, got)
+				}
+			}
+			for _, no := range tc.notSubstrs {
+				if strings.Contains(got, no) {
+					t.Errorf("unexpected %q in %q", no, got)
+				}
+			}
+		})
+	}
+}
+
+// TestDecodeErrorCapturesHeaders checks the trace id is read off the response
+// rather than only being reachable under --debug. Retry-After is covered by the
+// retry tests: send sets RetryAfter once retries are spent.
+func TestDecodeErrorCapturesHeaders(t *testing.T) {
+	cases := []struct {
+		name      string
+		headers   map[string]string
+		wantTrace string
+	}{
+		{
+			name:      "trace only",
+			headers:   map[string]string{"X-Trace-Id": "trace-xyz"},
+			wantTrace: "trace-xyz",
+		},
+		{name: "neither"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				for k, v := range tc.headers {
+					w.Header().Set(k, v)
+				}
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"error":"slow down"}`)
+			}))
+			defer srv.Close()
+
+			c := New("k", srv.URL)
+			_, err := c.doJSON(context.Background(), "/x", nil, nil)
+
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) {
+				t.Fatalf("err = %v, want *APIError", err)
+			}
+			if apiErr.TraceID != tc.wantTrace {
+				t.Errorf("TraceID = %q, want %q", apiErr.TraceID, tc.wantTrace)
+			}
+			if apiErr.Message != "slow down" {
+				t.Errorf("Message = %q", apiErr.Message)
+			}
+		})
 	}
 }
 

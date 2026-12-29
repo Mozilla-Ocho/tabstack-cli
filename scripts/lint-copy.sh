@@ -80,9 +80,10 @@ scan() {
 	local pattern=$1
 	local desc=$2
 	shift 2
-	local out status errfile errs
+	local out status errfile errs icase=-i
+	[ -z "${SCAN_CASE_SENSITIVE:-}" ] || icase=--no-ignore-case
 	errfile=$(mktemp "${TMPDIR:-/tmp}/lint-copy.XXXXXX")
-	if out=$(git grep --no-color --no-column --untracked -I -inE -e "$pattern" -- "$@" 2>"$errfile"); then
+	if out=$(git grep --no-color --no-column --untracked -I "$icase" -nE -e "$pattern" -- "$@" 2>"$errfile"); then
 		status=0
 	else
 		status=$?
@@ -115,6 +116,44 @@ scan '—|―' 'Em dash (U+2014) or horizontal bar (U+2015) found; use a comma, 
 # Banned term: docs plus Go source (command help and error strings are copy too).
 scan 'scrap(e|er|ing)' 'Banned term (scrape/scraper/scraping); prefer "extract"/"automate":' \
 	'*.md' '*.go'
+
+# Leading word in flag usage and error strings.
+#
+# fang renders help and errors through titleFirstWord, which runs cases.Title
+# over the FIRST word only. That silently mangles anything that must keep its
+# own casing: "API key" prints as "Api key", "JSON schema" as "Json schema",
+# "per-page" as "Per-Page", and worst of all "--schema and ..." prints as
+# "--Schema and ...", which is a flag name the user cannot paste back.
+#
+# There is no fang option to turn this off, so the rule is: no user-facing
+# string may START with a flag name, an acronym, or a hyphenated lowercase word.
+# Reword instead ("key for the product API", "schema as JSON", "pass --schema or
+# --schema-name, not both"). Mid-string is unaffected and needs no change.
+#
+# Test files are excluded: their assertion messages are not user facing.
+#
+# Known blind spot: a format string starting with a verb ("%s needs ...") hides
+# whatever gets substituted in, so a message leading with a command path or flag
+# still slips through. Prefer wording that puts a literal word first.
+ACRONYM='API|JSON|URL|ID|HTTP|HTTPS|CLI|MCP|TOML|SSE|OAuth|PKCE|NDJSON|TTY|XDG'
+# Each alternative requires a trailing space, so only a leading *word* counts.
+# That distinguishes a usage string or sentence ("--schema and --schema-name
+# are ...") from a bare label passed as an argument ("--data"), which is a
+# single token, never rendered first, and so never title-cased.
+LEAD="(--[a-z][a-z0-9-]* |($ACRONYM) |[a-z]+-[a-z]+ )"
+
+# scan_cs: as scan, but case sensitive. The leading-word rules need exact
+# casing: "API" must not also match "api", and a lowercase "sign-in" must not
+# also match a capitalised "Sign-in" in prose.
+scan_cs() { SCAN_CASE_SENSITIVE=1 scan "$@"; }
+
+scan_cs "(errors\.New|fmt\.Errorf)\(\"$LEAD" \
+	'Error string starts with a flag name, acronym, or hyphenated word; fang will title-case it (e.g. "--schema" -> "--Schema"). Reword the first word:' \
+	'*.go' ':(exclude)*_test.go'
+
+scan_cs ", \"$LEAD[^\"]*\"\)" \
+	'Flag usage string starts with a flag name, acronym, or hyphenated word; fang will title-case it (e.g. "API key" -> "Api key"). Reword the first word:' \
+	'*.go' ':(exclude)*_test.go'
 
 if [ "$fail" -eq 0 ]; then
 	echo "lint-copy: clean"
