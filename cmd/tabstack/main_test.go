@@ -138,6 +138,28 @@ func TestExitCodes(t *testing.T) {
 	}
 }
 
+// TestToolingIgnoresBrokenProjectConfig: a malformed .tabstack.toml in the
+// working tree must not break the completion script or the man page.
+func TestToolingIgnoresBrokenProjectConfig(t *testing.T) {
+	bin := buildCLI(t)
+	home := t.TempDir()
+	bad := filepath.Join(t.TempDir(), ".tabstack.toml")
+	if err := os.WriteFile(bad, []byte("api_key = \"nope\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"completion", "bash"}, {"man"}} {
+		c := exec.CommandContext(context.Background(), bin, args...)
+		c.Env = append(os.Environ(),
+			"XDG_CONFIG_HOME="+home,
+			"TABSTACK_API_KEY=",
+			"TABSTACK_PROJECT_CONFIG="+bad,
+		)
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Errorf("%v: %v\n%s", args, err, out)
+		}
+	}
+}
+
 // TestUsageErrorsExplainThemselves: exiting 2 is only half the job. A usage
 // error has to say what was wrong, or the code is all the user gets.
 func TestUsageErrorsExplainThemselves(t *testing.T) {

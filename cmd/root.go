@@ -389,13 +389,17 @@ func setupRendererOnly(cmd *cobra.Command) error {
 // and config load.
 func setupBase(cmd *cobra.Command) (*app, error) {
 	// Project config first: it can set --output, so it has to land before the
-	// renderer reads that flag.
-	project, err := loadProjectConfig()
-	if err != nil {
-		return nil, err
-	}
-	if err := applyProjectConfig(cmd, project); err != nil {
-		return nil, err
+	// renderer reads that flag. Tooling commands (completion, man) skip it, so a
+	// broken .tabstack.toml in the working tree cannot break tab completion.
+	var project *config.ProjectConfig
+	if !isToolingCmd(cmd) {
+		var err error
+		if project, err = loadProjectConfig(); err != nil {
+			return nil, err
+		}
+		if err := applyProjectConfig(cmd, project); err != nil {
+			return nil, err
+		}
 	}
 
 	renderer, err := newRenderer()
