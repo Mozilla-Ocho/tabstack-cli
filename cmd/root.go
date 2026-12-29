@@ -124,7 +124,7 @@ func NewRootCmd() *cobra.Command {
 		// help, version) by checking an annotation, so `auth login` works before
 		// any credential exists.
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			if cmd.Annotations["skipClient"] == "true" {
+			if cmd.Annotations["skipClient"] == "true" || isToolingCmd(cmd) {
 				return setupRendererOnly(cmd)
 			}
 			return setupApp(cmd)
@@ -438,4 +438,22 @@ func requireSession() (*console.Client, *console.SessionManager, error) {
 	}
 	c, sm := consoleClient()
 	return c, sm, nil
+}
+
+// isToolingCmd reports commands that cobra or fang add, not this package:
+// `completion <shell>`, `man`, and the hidden __complete requests behind tab
+// completion. None of them call the product API, and all of them must work on
+// a fresh install with no key, so they skip the client the same way skipClient
+// commands do. They carry no annotation because their constructors are not ours.
+func isToolingCmd(cmd *cobra.Command) bool {
+	switch cmd.Name() {
+	case cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
+		return true
+	}
+	for c := cmd; c != nil && c.HasParent(); c = c.Parent() {
+		if !c.Parent().HasParent() && (c.Name() == "completion" || c.Name() == "man") {
+			return true
+		}
+	}
+	return false
 }

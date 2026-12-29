@@ -106,6 +106,11 @@ func TestExitCodes(t *testing.T) {
 		{"help flag", []string{"--help"}, 0},
 		{"group help flag", []string{"extract", "markdown", "--help"}, 0},
 		{"version", []string{"--version"}, 0},
+
+		// Tooling commands cobra and fang add must work before any key exists.
+		{"completion script", []string{"completion", "bash"}, 0},
+		{"man page", []string{"man"}, 0},
+		{"dynamic completion", []string{"__complete", "auth", "switch", ""}, 0},
 	}
 
 	for _, tc := range cases {
