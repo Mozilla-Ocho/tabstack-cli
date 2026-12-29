@@ -120,7 +120,7 @@ Streaming endpoints signal failure **in-band** (a `task:completed`/`complete` ev
 
 `resolveMode` (root.go): `--output pretty|json` wins; otherwise **pretty on a TTY, JSON when piped**, so `tabstack ... | jq` works without a flag. JSON streams emit NDJSON (one line per event). The renderer never reshapes caller-defined schema results.
 
-Under JSON mode every stderr line a product command writes is a JSON object with one top-level key (`error`, `retry`, `deprecation`, `acting_org`, `debug`), documented in AGENTS.md's stderr table, which is a stability promise (AGENTS.md "Stability"). Errors get there through `fang.WithErrorHandler` in `cmd/tabstack/main.go`: when `cmd.JSONOutput()` is true it calls `cmd.PrintJSONError` (`ui.Renderer.PrintError`, which adds `status`/`retry_after_seconds` for a `client.APIError`), otherwise `fang.DefaultErrorHandler`. A new stderr line in a product command must follow the same rule.
+Under JSON mode every stderr line a product command writes is a JSON object with one top-level key (`error`, `retry`, `deprecation`, `acting_org`, `debug`, `provenance`), documented in AGENTS.md's stderr table, which is a stability promise (AGENTS.md "Stability"). Errors get there through `fang.WithErrorHandler` in `cmd/tabstack/main.go`: when `cmd.JSONOutput()` is true it calls `cmd.PrintJSONError` (`ui.Renderer.PrintError`, which adds `status`/`retry_after_seconds` for a `client.APIError`), otherwise `fang.DefaultErrorHandler`. A new stderr line in a product command must follow the same rule.
 
 ### Input ergonomics
 

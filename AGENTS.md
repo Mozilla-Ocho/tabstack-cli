@@ -102,6 +102,7 @@ Non-streaming. Single JSON response.
 | `--geo <CC>` | no | ISO 3166-1 alpha-2 country, e.g. `GB`. |
 | `--metadata` | no | Include page metadata (title, author, …) in the response. |
 | `--nocache` | no | Bypass cache, fetch fresh. |
+| `-p`, `--provenance` | no | Print the source document's final URL, origin status, retrieval time, checksum, and cache status to **stderr** (see [stderr](#stderr)). stdout is unchanged. |
 
 Output (`-o json`):
 ```json
@@ -123,7 +124,7 @@ Non-streaming. **The response is exactly your schema's shape**, returned verbati
 | `--schema` | one of | JSON schema (literal / `@file` / `-`). Must be valid JSON. |
 | `--schema-name <name>` | one of | A schema pulled with `schema pull`, by bare name or repo path. Mutually exclusive with `--schema`. |
 | `--storage <dir>` | no | Schema store to read `--schema-name` from (default: the config dir). |
-| `--effort` / `--geo` / `--nocache` | no | As above. |
+| `--effort` / `--geo` / `--nocache` / `--provenance` | no | As above. |
 
 Example:
 ```bash
@@ -140,7 +141,7 @@ instructions into the schema shape. Response is your schema's shape, verbatim.
 |------|----------|-------|
 | `--instructions` | **yes** | Transform prompt (literal / `@file` / `-`). Max **20,000** chars (validated locally). |
 | `--schema` / `--schema-name` | **one of** | Output JSON schema, inline or pulled. Same rules as `extract json`. |
-| `--effort` / `--geo` / `--nocache` | no | As above. |
+| `--effort` / `--geo` / `--nocache` / `--provenance` | no | As above. |
 
 Constraint: `--instructions` and `--schema` cannot **both** read from `-` (stdin)
 in one call.
@@ -303,6 +304,7 @@ command line prints plain text, so put `-o json` first.)
 | `deprecation` | The API marked the endpoint deprecated or set a removal date. Printed once per endpoint. | `{"deprecation":{"method":"POST","endpoint":"/v1/extract/json","sunset":"2027-01-01T00:00:00Z","link":"https://…"}}` |
 | `acting_org` | `--org` is in effect. | `{"acting_org":{"id":"…","name":"Acme"}}` |
 | `debug` | `--debug` is set; one per API call. | `{"debug":{"method":"POST","status":200,"elapsed_ms":342,"trace_id":"…","ratelimit":{…}}}` |
+| `provenance` | `--provenance` is set on `extract` or `generate`; one per fetch. Fields the API did not send are left out. | `{"provenance":{"final_url":"https://example.com/","origin_status":200,"retrieved_at":"…","checksum":"sha256:…","cache":"miss","trace_id":"…"}}` |
 
 `status` and `retry_after_seconds` on `error` are present only for API errors
 and only when known. Ignore keys you do not recognise.
