@@ -20,7 +20,7 @@ make snapshot    # goreleaser local release build, no publish
 make help        # list all targets
 ```
 
-Single test: `go test ./cmd -run TestResolveSchemaArg -v` (packages are `./cmd`, `./cmd/tabstack`, `./internal/...`). CI runs `go test -race ./...`, so reproduce race failures with `-race`.
+Single test: `go test ./cmd -run TestResolveSchemaArg -v` (packages are `./cmd`, `./cmd/tabstack`, `./internal/...`, `./scripts`). CI runs `go test -race ./...`, so reproduce race failures with `-race`.
 
 Version is injected via `-ldflags -X .../cmd.version=$(VERSION)`; `VERSION` comes from `git describe --tags --always --dirty`, falling back to `dev`. Releases are goreleaser on a `v*` tag (`.goreleaser.yaml`, `.github/workflows/release.yml`).
 
@@ -129,7 +129,7 @@ Streaming endpoints signal failure **in-band** (a `task:completed`/`complete` ev
 
 `openapi.yaml` is out of scope for both rules: it is an export of the server's spec (its prose cites server-side source files), so local edits would be lost on the next re-export.
 
-Escape hatch: append `lint-copy: allow` inside a comment that is real for that file type, `//` for Go and `<!-- -->` for Markdown. A `//` inside a URL does not count, and a Markdown comment does not exempt a Go line (or the reverse).
+Escape hatch: append `lint-copy: allow` inside a comment that is real for that file type, `//` for Go and `<!-- -->` for Markdown. A `//` inside a URL does not count, and a Markdown comment does not exempt a Go line (or the reverse). The match is textual, so a `//` inside a Go string or a full HTML comment inside a code span still counts; review any line that carries the marker.
 
 The lint scans untracked-but-not-ignored files as well as tracked ones, so a brand new file fails locally instead of after `git add` in CI. It runs through `git grep`, which exits 1 for "no match" and >1 for a git-level error, so the script **fails closed**: a broken checkout exits 2 rather than reporting clean. A *per-file* failure (an unreadable path) is only reported on stderr and still exits 1, so any git grep stderr is exit 2 as well: a file the scan could not read must never count as clean. `--no-color`/`--no-column` neutralise output-shaping git config, since a contributor's `grep.column` would shift the record fields and break the escape hatch. `scripts/lint_copy_test.go` covers the scope, escape-hatch, and fail-closed behaviour under `go test ./...`.
 

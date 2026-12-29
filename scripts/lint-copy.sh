@@ -40,8 +40,9 @@
 #   lint-copy: allow
 # inside a comment that is real for that file type: "//" for Go, "<!-- ... -->"
 # for Markdown. A "//" that is part of a URL ("https://") does not count, and a
-# Markdown comment does not exempt a Go line (or the reverse), so prose that
-# merely mentions the marker cannot silently exempt itself.
+# Markdown comment does not exempt a Go line (or the reverse). The match is
+# textual: a "//" inside a Go string literal, or a full "<!-- ... -->" inside a
+# Markdown code span, still counts, so review any line that carries the marker.
 
 set -euo pipefail
 

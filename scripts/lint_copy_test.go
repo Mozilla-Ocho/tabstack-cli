@@ -51,7 +51,16 @@ func scriptPath(t *testing.T) string {
 // grep.column (shifts git grep's record fields) would decide the result of a
 // test that is not about any of them.
 func gitEnv(extra ...string) []string {
-	env := append(os.Environ(),
+	// Drop inherited GIT_* variables first: git sets GIT_DIR, GIT_INDEX_FILE,
+	// and GIT_WORK_TREE when it runs a hook, and inheriting them would point the
+	// fixture's git commands at the contributor's real repo.
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GIT_") {
+			env = append(env, kv)
+		}
+	}
+	env = append(env,
 		"GIT_CONFIG_GLOBAL=/dev/null",
 		"GIT_CONFIG_SYSTEM=/dev/null",
 		"GIT_CONFIG_NOSYSTEM=1",
@@ -315,7 +324,9 @@ func TestLintCopyFailsClosed(t *testing.T) {
 	installScript(t, dir)
 	write(t, dir, "README.md", "a "+emDash+" b with "+bannedTerm+"\n")
 
-	code, out := run(t, dir)
+	// Stop git's repo discovery at the temp dir, so a repo in a parent
+	// directory cannot turn this into a scan of that repo.
+	code, out := run(t, dir, "GIT_CEILING_DIRECTORIES="+filepath.Dir(dir))
 	if code != exitError {
 		t.Fatalf("exit = %d, want %d\n%s", code, exitError, out)
 	}
