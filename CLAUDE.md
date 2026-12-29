@@ -16,7 +16,6 @@ make lint        # gofmt -w . then go vet ./... then scripts/lint-copy.sh
 make lint-copy   # copy lint alone (em dashes, banned terms)
 make test        # go test ./...
 make smoke       # live API smoke test (needs a key; SKIP_AGENT=1 skips the costly calls)
-make smoke-mcp   # MCP stdio handshake (offline; LIVE=1 to call a tool)
 make snapshot    # goreleaser local release build, no publish
 make help        # list all targets
 ```
@@ -137,6 +136,6 @@ The lint scans untracked-but-not-ignored files as well as tracked ones, so a bra
 ### Docs that must track the code
 
 - **`README.md`**: user-facing command reference.
-- **`AGENTS.md`**: how an LLM agent should drive the CLI (flags, output shapes, exit codes, gotchas). It predates OAuth login, `--org`, `--debug`, `schema`, and `mcp`, so it still describes `auth login` as a key prompt: treat it as needing an update whenever those surfaces change, not as ground truth.
+- **`AGENTS.md`**: how an LLM agent should drive the CLI (flags, output shapes, exit codes, gotchas). It predates OAuth login, `--org`, `--debug`, and `schema`, so it still describes `auth login` as a key prompt: treat it as needing an update whenever those surfaces change, not as ground truth.
 - **`openapi.yaml`**: the API spec the hand-written client mirrors, exported from the server. Check it before adding a request type; do not hand-edit its copy.
 - **`CONTRIBUTING.md`** points contributors at this file for architecture.
