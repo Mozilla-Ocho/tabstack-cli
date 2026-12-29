@@ -292,7 +292,9 @@ most expensive.
 
 stdout only ever carries the result (or the NDJSON stream). Everything else goes
 to stderr. Under `-o json` (or whenever stdout is piped), each stderr line from
-a product command is one JSON object, identified by its single top-level key:
+a product command is one JSON object, identified by its single top-level key.
+(One edge: on a terminal, a flag error that comes before `-o json` on the
+command line prints plain text, so put `-o json` first.)
 
 | Key | When | Example |
 |-----|------|---------|

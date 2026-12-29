@@ -135,9 +135,10 @@ func resolveMode() (ui.OutputMode, error) {
 
 // JSONOutput reports whether this invocation resolved to JSON output. main uses
 // it to print a failed command's error as a JSON object on stderr instead of
-// fang's styled block, so agents get the documented {"error": ...} shape. It is
-// safe to call after any failure, including flag parsing, since it only reads
-// the --output value (an invalid value counts as not JSON).
+// fang's styled block, so agents get the documented {"error": ...} shape. It
+// only reads the --output value (an invalid value counts as not JSON), so it is
+// safe after any failure; after a flag-parsing error it sees -o only if pflag
+// reached it before the failing flag, else it falls back to TTY detection.
 func JSONOutput() bool {
 	mode, err := resolveMode()
 	return err == nil && mode == ui.ModeJSON

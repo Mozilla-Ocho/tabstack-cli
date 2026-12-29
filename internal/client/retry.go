@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -163,7 +164,11 @@ func (c *Client) send(ctx context.Context, timed bool, build func() (*http.Reque
 		apiErr := decodeError(resp)
 		resp.Body.Close()
 		if retryable {
-			apiErr.RetryAfter, _ = serverWait(resp.Header, c.retry.now())
+			// Round up to whole seconds: a reset-header wait can be fractional,
+			// and rounding it down would tell the caller to wait 0s.
+			if w, ok := serverWait(resp.Header, c.retry.now()); ok && w > 0 {
+				apiErr.RetryAfter = time.Duration(math.Ceil(w.Seconds())) * time.Second
+			}
 		}
 		return nil, apiErr
 	}
