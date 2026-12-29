@@ -20,6 +20,7 @@ type Client struct {
 	apiKey  string
 	baseURL string
 	http    *http.Client
+	timeout time.Duration
 	retry   retryPolicy
 
 	deprecation *deprecationNotifier
@@ -33,11 +34,25 @@ func WithHTTPClient(h *http.Client) Option {
 	return func(c *Client) { c.http = h }
 }
 
-// WithTimeout sets a request timeout on the default http.Client. Note that for
-// streaming endpoints a hard timeout will cut the stream off, so the streaming
-// methods build their own request context rather than relying on this.
+// WithTimeout sets the per-attempt timeout for non-streaming calls. It is
+// stored on the Client rather than on the shared http.Client: an
+// http.Client.Timeout also covers reading the body, so on the client streams
+// use it would cut a long-lived SSE stream off mid-flight. send applies it to
+// each JSON attempt only (see timedHTTP).
 func WithTimeout(d time.Duration) Option {
-	return func(c *Client) { c.http.Timeout = d }
+	return func(c *Client) { c.timeout = d }
+}
+
+// timedHTTP returns the http.Client for one non-streaming attempt: a shallow
+// copy of c.http carrying the configured timeout, so the deadline covers that
+// attempt's body read and resets on each retry. Streams use c.http directly.
+func (c *Client) timedHTTP() *http.Client {
+	if c.timeout <= 0 {
+		return c.http
+	}
+	hc := *c.http
+	hc.Timeout = c.timeout
+	return &hc
 }
 
 // New constructs a Client. baseURL should not carry a trailing slash; we
@@ -110,7 +125,7 @@ func (c *Client) newRequest(ctx context.Context, path string, body any) (*http.R
 // returns the response headers on success so callers can read metadata the API
 // sends outside the body, such as provenance (see Source).
 func (c *Client) doJSON(ctx context.Context, path string, body, out any) (http.Header, error) {
-	resp, err := c.send(ctx, func() (*http.Request, error) {
+	resp, err := c.send(ctx, true, func() (*http.Request, error) {
 		req, err := c.newRequest(ctx, path, body)
 		if err != nil {
 			return nil, err
@@ -138,7 +153,7 @@ func (c *Client) doJSON(ctx context.Context, path string, body, out any) (http.H
 // Retries only cover the initial response: once the stream has started, a
 // failure is reported in-band and never replayed.
 func (c *Client) doStream(ctx context.Context, path string, body any, fn func(Event) error) error {
-	resp, err := c.send(ctx, func() (*http.Request, error) {
+	resp, err := c.send(ctx, false, func() (*http.Request, error) {
 		req, err := c.newRequest(ctx, path, body)
 		if err != nil {
 			return nil, err

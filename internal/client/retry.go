@@ -124,14 +124,20 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 // the client's policy. build is called once per attempt so each try gets a
 // fresh body. On a non-2xx final response it returns the decoded *APIError,
 // carrying the server's requested wait when there was one. A request that
-// fails before any response (network error) is never retried here.
-func (c *Client) send(ctx context.Context, build func() (*http.Request, error)) (*http.Response, error) {
+// fails before any response (network error) is never retried here. timed
+// applies the configured timeout to each attempt; streams pass false so the
+// timeout never cuts an SSE body off.
+func (c *Client) send(ctx context.Context, timed bool, build func() (*http.Request, error)) (*http.Response, error) {
+	hc := c.http
+	if timed {
+		hc = c.timedHTTP()
+	}
 	for attempt := 0; ; attempt++ {
 		req, err := build()
 		if err != nil {
 			return nil, err
 		}
-		resp, err := c.http.Do(req)
+		resp, err := hc.Do(req)
 		if err != nil {
 			return nil, err
 		}

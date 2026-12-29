@@ -21,8 +21,46 @@ func TestNewTrimsTrailingSlash(t *testing.T) {
 
 func TestWithTimeout(t *testing.T) {
 	c := New("k", "https://x", WithTimeout(5*time.Second))
-	if c.http.Timeout != 5*time.Second {
-		t.Errorf("Timeout = %v", c.http.Timeout)
+	if c.timeout != 5*time.Second {
+		t.Errorf("timeout = %v", c.timeout)
+	}
+	if c.http.Timeout != 0 {
+		t.Errorf("shared http.Client.Timeout = %v, want 0 so streams are untimed", c.http.Timeout)
+	}
+	if got := c.timedHTTP().Timeout; got != 5*time.Second {
+		t.Errorf("timedHTTP().Timeout = %v", got)
+	}
+}
+
+func TestTimeoutAppliesToJSONNotStreams(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/research" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			time.Sleep(150 * time.Millisecond)
+			_, _ = io.WriteString(w, "event: complete\ndata: {\"report\":\"ok\"}\n\n")
+			return
+		}
+		time.Sleep(150 * time.Millisecond)
+		_, _ = io.WriteString(w, `{"content":"x"}`)
+	}))
+	t.Cleanup(srv.Close)
+	c := New("k", srv.URL, WithTimeout(50*time.Millisecond), WithRetry(0, 0))
+
+	if _, _, err := c.ExtractMarkdown(context.Background(), ExtractMarkdownRequest{URL: "https://e"}); err == nil {
+		t.Error("ExtractMarkdown: want a timeout error, got nil")
+	}
+
+	var got []string
+	err := c.Research(context.Background(), ResearchRequest{Query: "q"}, func(e Event) error {
+		got = append(got, e.Name)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Research outlived the timeout and should still succeed: %v", err)
+	}
+	if len(got) != 1 || got[0] != "complete" {
+		t.Errorf("events = %v, want [complete]", got)
 	}
 }
 
