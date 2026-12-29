@@ -140,7 +140,7 @@ func dedupe(in []string) []string {
 
 // validateURLs checks every URL before any request goes out. Discovering a typo
 // after forty paid requests is worse than refusing the whole batch up front,
-// and it means a run can only ever end 0 or 3, never 2.
+// and it means a run ends 0 or 3 (1 if cancelled), never 2.
 func validateURLs(urls []string) error {
 	for _, u := range urls {
 		if err := validURL(u); err != nil {

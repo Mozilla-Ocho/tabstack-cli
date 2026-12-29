@@ -380,7 +380,8 @@ shape unconditionally:
   API rejection (`3`) is distinguishable from a network problem (`1`) without
   parsing the message.
 
-**Exit codes for a batch**: `0` only if every URL succeeded, otherwise `3`.
+**Exit codes for a batch**: `0` only if every URL succeeded, otherwise `3`
+(`1` if it was cancelled with SIGINT or SIGTERM).
 Successful results are still emitted and still written. A local problem (bad
 URL, `-` competing with `--schema -`, `--raw` with several URLs and no
 `--output-dir`) is `2` and happens before any request. All URLs are validated

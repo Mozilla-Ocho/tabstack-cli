@@ -543,7 +543,8 @@ is refused with exit `2` unless `--output-dir` is set.
 **Concurrency** defaults to 4, tunable with `--concurrency`. Rate-limit retries
 apply per URL, each waiting for the time the server asks for.
 
-**Exit codes.** `0` only when every URL succeeded, otherwise `3`, with
+**Exit codes.** `0` only when every URL succeeded, otherwise `3` (`1` if
+cancelled), with
 successful results still written and a per-URL summary on stderr. A local
 problem (bad URL, flag conflict) is still `2` and happens before any request.
 

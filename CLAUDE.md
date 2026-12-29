@@ -117,7 +117,7 @@ Beyond the schema store, `cmd/helpers.go` supplies `fixedCompletions(...)` for t
 
 `cmd/batch.go` holds everything: `extract markdown` and `extract json` take `<url>...`, with a bare `-` expanding a newline-delimited list read from `stdinReader` (a package var, so the path is testable without a pipe, matching `login.go`'s `openBrowser`). Only one thing per invocation may read stdin, so `extract json - --schema -` is exit 2 naming both; the URL list is resolved **before** the schema so the conflict surfaces instead of the list silently arriving empty. Duplicates are dropped, which also stops two workers racing onto one filename.
 
-Every URL is validated up front, so a batch can only end 0 or 3 and a typo never costs a paid request.
+Every URL is validated up front, so a batch ends 0 or 3 (1 if cancelled) and a typo never costs a paid request.
 
 `runBatch` bounds concurrency with a semaphore and emits results in **input order** via a sliding window (`flushReady`), not completion order: these commands are aimed at CI, where output gets diffed. Emitting from the window rather than collecting everything first keeps progress visible on a long run. Files are written in the worker, unlocked, so a slow early URL does not hold back everyone else's writes.
 
